@@ -1,8 +1,8 @@
 #!/bin/sh
 # Erzeugt kuenstliche Klaenge zum Ausprobieren und Testen (braucht ffmpeg).
-# Aufruf: tools/demo-audio.sh [Zielordner], Standard: rsb.gemor.de/audio
+# Aufruf: tools/demo-audio.sh [Zielordner], Standard: rsb_private/audio
 set -eu
-out="${1:-$(dirname "$0")/../rsb.gemor.de/audio}"
+out="${1:-$(dirname "$0")/../rsb_private/audio}"
 mkdir -p "$out/Atmosphaere/Happy" "$out/Atmosphaere/Dark" "$out/Ambient/Natur" "$out/Sounds/Kampf"
 make() { ffmpeg -v error -y -f lavfi -i "$2" -ac 2 -b:a 128k "$out/$1"; }
 chord() { echo "aevalsrc='0.12*(sin(2*PI*$1*t)+sin(2*PI*$2*t)+sin(2*PI*$3*t))*(0.7+0.3*sin(2*PI*$4*t))':d=20:s=44100"; }

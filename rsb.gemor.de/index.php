@@ -29,7 +29,7 @@ $v = rawurlencode(RSB_VERSION);
 <link rel="stylesheet" href="assets/app.css?v=<?= $v ?>">
 <script type="module" src="assets/app.js?v=<?= $v ?>"></script>
 </head>
-<body data-version="<?= htmlspecialchars(RSB_VERSION) ?>">
+<body class="locked" data-version="<?= htmlspecialchars(RSB_VERSION) ?>">
 <a class="skip" href="#main">Zum Inhalt springen</a>
 <header class="topbar">
   <a class="brand" href="#/favorites" aria-label="Soundboard, zu den Favoriten"><img src="assets/icons/icon.svg?v=<?= $v ?>" width="36" height="36" alt=""><span>Soundboard</span></a>
@@ -37,6 +37,9 @@ $v = rawurlencode(RSB_VERSION);
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <h1 data-title>RPG Soundboard</h1>
+  <a class="icon-btn search" href="#/search" aria-label="Suchen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+  </a>
 </header>
 <main id="main" tabindex="-1" data-main></main>
 <section class="player empty" data-player aria-labelledby="player-title">

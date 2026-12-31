@@ -8,8 +8,8 @@ const AMBIENT_FADE = 1;          // weiches Ein-/Ausschalten von Ambient
 const STREAM_FROM_BYTES = 3e6;   // groessere Sounds werden gestreamt statt komplett dekodiert
 const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speicher (Bytes)
 
-/** Schluessel einer Datei fuer gespeicherte Vorlieben, ohne die Aenderungszeit in der Adresse. */
-export const fileKey = (file) => file.url.replace(/\?.*$/, '');
+/** Schluessel einer Datei fuer gespeicherte Vorlieben. */
+export const fileKey = (file) => file.id;
 
 /** Reglerstellung 0..1 zu Verstaerkung; quadratisch, weil das Ohr nicht linear hoert. */
 const loudness = (level) => level * level;

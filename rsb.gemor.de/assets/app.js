@@ -12,27 +12,102 @@ const PRELOAD_LIMIT = 6e6; // Bytes, die beim Oeffnen einer Sound-Kategorie vorg
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const main = $('main');
 
-// --- Einstellungen, bleiben auf dem Geraet ---
+// --- Einstellungen: Lautstaerken je Geraet, Favoriten und Schleifen je Benutzerkonto ---
 
-const settings = {
+const defaults = () => ({
   volumes: { master: 0.9, atmosphere: 0.8, ambient: 0.7, sounds: 0.9 },
   mode: 'fade', fadeSeconds: 4, afterTrack: 'repeat', wakeLock: true, layers: {}, loops: {},
   favorites: {}, // Dateischluessel -> Liste eigener Kategorien
   scenes: [], scene: null, // eigene Kategorien und die gerade gewaehlte (null = alle)
-};
-try {
-  const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
-  Object.assign(settings, saved, { volumes: { ...settings.volumes, ...saved.volumes } });
-} catch { /* unlesbar oder gesperrt: Standardwerte */ }
-const save = () => {
-  try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* privater Modus */ }
+  savedAt: 0, // letzte Aenderung an dem, was zum Konto gehoert
+});
+const settings = defaults();
+const engine = new Engine(settings);
+let session = null; // { user, chunk } nach der Anmeldung
+let store = null;
+let syncedState = '';
+let syncTimer;
+
+const accountState = () => JSON.stringify([settings.favorites, settings.scenes, settings.loops]);
+const readStore = (key) => {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 };
 
-const engine = new Engine(settings);
+function save() {
+  if (accountState() !== syncedState) {
+    syncedState = accountState();
+    settings.savedAt = Date.now();
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushPrefs, 800);
+  }
+  try { localStorage.setItem(store, JSON.stringify(settings)); } catch { /* privater Modus */ }
+}
+
+function pushPrefs() {
+  clearTimeout(syncTimer);
+  syncTimer = null;
+  const { favorites, scenes, loops, savedAt } = settings;
+  // Ohne Netz bleibt der Stand auf dem Geraet und geht beim naechsten Start mit.
+  api('prefs', { prefs: { favorites, scenes, loops, savedAt } }, { keepalive: true }).catch(() => {});
+}
+
+/** Einstellungen des angemeldeten Kontos laden; der juengere Stand von Geraet und Server gewinnt. */
+function useAccount(user, prefs) {
+  store = `rsb-settings-${user.id}`;
+  const saved = readStore(store) ?? readStore('rsb-settings') ?? {}; // zweites: Stand vor der Benutzerverwaltung
+  try { localStorage.removeItem('rsb-settings'); } catch { /* egal */ }
+  const fresh = defaults();
+  Object.assign(settings, fresh, saved, { volumes: { ...fresh.volumes, ...saved.volumes } });
+  for (const [name, level] of Object.entries(settings.volumes)) engine.setVolume(name, level);
+  const newer = prefs && prefs.savedAt >= settings.savedAt;
+  if (newer) Object.assign(settings, prefs);
+  syncedState = accountState();
+  save();
+  if (!newer && syncedState !== '[{},[],{}]') pushPrefs();
+}
+
+// --- Verbindung zum Server ---
+
+async function readAnswer(response) {
+  const data = await response.json().catch(() => ({}));
+  if (response.ok) return data;
+  const error = new Error(data.error ?? 'Der Server antwortet nicht wie erwartet.');
+  error.reason = data.reason;
+  if (response.status === 401) lock(data.reason);
+  throw error;
+}
+
+async function api(action, body = {}, options = {}) {
+  let response;
+  try {
+    response = await fetch(`api/action.php?do=${action}`, {
+      method: 'POST', headers: { 'X-RSB': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options,
+    });
+  } catch {
+    throw new Error('Der Server ist nicht erreichbar. Prüfe die Verbindung.');
+  }
+  return readAnswer(response);
+}
+
+let gate = null; // 'login' oder 'first-admin', solange niemand angemeldet ist
+
+function lock(reason) {
+  if (gate) return;
+  gate = reason === 'first-admin' ? reason : 'login';
+  engine.stopAll(); // zuerst: aktualisiert die Anzeige, die noch die Liste braucht
+  session = null;
+  library = null;
+  if ($('sheet').open) $('sheet').close();
+  render();
+}
+
+const isAdmin = () => session?.user.role === 'admin';
+
 let library = null;
 let index = new Map(); // Dateischluessel -> { area, file }
 let editing = false;    // Favoriten bearbeiten
-let loadError = false;
+let loadError = null; // Meldung, wenn die Liste nicht geladen werden konnte
+let managing = null; // Menge ausgewaehlter Dateischluessel, solange ein Admin verwaltet
 
 // --- Kleine Helfer ---
 
@@ -80,14 +155,16 @@ const count = (n, [one, many]) => `${n} ${n === 1 ? one : many}`;
 
 async function loadLibrary() {
   try {
-    const response = await fetch('api/library.php');
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    library = await response.json();
+    const answer = await readAnswer(await fetch('api/library.php'));
+    if (session?.user.id !== answer.user.id) useAccount(answer.user, answer.prefs);
+    session = { user: answer.user, chunk: answer.chunk };
+    library = answer.library;
+    gate = null;
     index = new Map(Object.entries(library).flatMap(([area, { files, categories }]) => [...files, ...categories.flatMap((c) => c.files)]
       .map((file) => [fileKey(file), { area, file }])));
-    loadError = false;
-  } catch {
-    loadError = true;
+    loadError = null;
+  } catch (error) {
+    loadError = error.reason ? error.message : 'Prüfe die Verbindung zum Server und versuche es noch einmal.';
   }
   return !loadError;
 }
@@ -99,22 +176,33 @@ function route() {
   let category = null;
   try { category = rest.length ? decodeURIComponent(rest.join('/')) : null; } catch { /* kaputte Adresse */ }
   if (AREAS[area]) return { area, category };
-  if (area === 'settings' || area === 'favorites') return { area, category: null };
+  if (['settings', 'favorites', 'search', 'users'].includes(area)) return { area, category: null };
   return { area: Object.keys(settings.favorites).length ? 'favorites' : 'atmosphere', category: null };
 }
 
+let lastPage = 'favorites'; // wohin die Suche zurueckfuehrt
+
 function render() {
+  document.body.classList.toggle('locked', gate !== null || !session);
+  if (gate) {
+    $('title').textContent = gate === 'login' ? 'Anmelden' : 'Einrichten';
+    $('back').hidden = true;
+    main.dataset.area = 'login';
+    main.replaceChildren(gate === 'login' ? loginPage() : setupPage());
+    return;
+  }
   const { area, category } = route();
   const inCategory = category !== null;
   if (area !== 'favorites') editing = false;
-  $('title').textContent = inCategory ? category : AREAS[area]?.label ?? (area === 'settings' ? 'Einstellungen' : 'Favoriten');
-  $('back').hidden = !inCategory;
+  $('title').textContent = inCategory ? category : AREAS[area]?.label ?? { settings: 'Einstellungen', users: 'Benutzer', search: 'Suchen' }[area] ?? 'Favoriten';
+  $('back').hidden = !inCategory && area !== 'users' && area !== 'search';
   for (const tab of document.querySelectorAll('[data-tab]')) {
-    if (tab.dataset.tab === area) tab.setAttribute('aria-current', 'page');
+    if (tab.dataset.tab === (area === 'users' ? 'settings' : area)) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
   main.dataset.area = area;
-  const page = { settings: settingsPage, favorites: favoritesPage }[area] ?? (() => areaPage(area, category));
+  if (area !== 'search') lastPage = location.hash.replace(/^#\/?/, '') || area;
+  const page = { settings: settingsPage, favorites: favoritesPage, search: searchPage, users: usersPage }[area] ?? (() => areaPage(area, category));
   main.replaceChildren(...page().filter(Boolean));
   window.scrollTo(0, 0);
   refresh();
@@ -122,7 +210,7 @@ function render() {
 
 function waiting() {
   return loadError
-    ? [notice('Die Dateiliste konnte nicht geladen werden.', 'Prüfe die Verbindung zum Server und versuche es noch einmal.',
+    ? [notice('Die Dateiliste konnte nicht geladen werden.', loadError,
       h('button', { class: 'btn', onclick: reload }, 'Erneut laden'))]
     : [h('p', { class: 'muted' }, 'Dateien werden geladen …')];
 }
@@ -130,7 +218,7 @@ function waiting() {
 function areaPage(area, categoryName) {
   if (!library) return waiting();
   const { label, item } = AREAS[area];
-  const { folder, files, categories } = library[area];
+  const { files, categories } = library[area];
   const page = area === 'atmosphere' ? [modeSwitch()] : [];
 
   if (categoryName !== null) {
@@ -144,7 +232,8 @@ function areaPage(area, categoryName) {
       }, name))));
     }
     page.push(category.files.length ? fileList(area, category.files)
-      : notice('Diese Kategorie ist noch leer.', `Lege MP3-Dateien in den Ordner audio/${folder}/${category.name}.`));
+      : notice('Diese Kategorie ist noch leer.', isAdmin() ? 'Lade hier die ersten Dateien hoch.' : 'Ein Admin kann hier Dateien hochladen.'));
+    page.push(adminActions(area, category.name, category.files));
     return page;
   }
   if (categories.length) {
@@ -161,20 +250,23 @@ function areaPage(area, categoryName) {
     page.push(fileList(area, files));
   }
   if (!categories.length && !files.length) {
-    page.push(notice('Hier ist noch nichts.', `Lege auf dem Server im Ordner audio/${folder} Unterordner für die Kategorien an und kopiere MP3-Dateien hinein.`));
+    page.push(notice('Hier ist noch nichts.', isAdmin() ? 'Lade die ersten Dateien hoch und lege dabei eine Kategorie an, zum Beispiel „Dark“.' : 'Ein Admin kann hier Dateien hochladen.'));
   }
+  page.push(adminActions(area, '', files));
   return page;
 }
 
 const notice = (title, text, action) => h('div', { class: 'notice' }, h('strong', {}, title), h('p', {}, text), action);
 
 /** Startflaeche einer Datei: Icon in der Bereichsfarbe, gefuellt solange sie laeuft. */
-function playButton(area, file, files, onclick = () => press(area, file, files)) {
-  return h('button', { class: 'row', type: 'button', 'data-url': file.url, 'data-area': area, onclick },
-    h('span', { class: 'tile' }, icon(ICONS[area])), h('span', { class: 'text' }, h('strong', {}, file.title)));
+function playButton(area, file, files, { onclick = () => press(area, file, files), withTags = true } = {}) {
+  return h('button', { class: 'row', type: 'button', 'data-id': file.id, 'data-area': area, onclick },
+    h('span', { class: 'tile' }, icon(ICONS[area])),
+    h('span', { class: 'text' }, h('strong', {}, file.title), withTags && file.tags.length ? h('small', {}, file.tags.join(', ')) : null));
 }
 
 function fileList(area, files) {
+  if (managing) return manageList(area, files);
   return h('ul', { class: 'list' }, ...files.map((file) => h('li', { class: 'item', 'data-area': area },
     playButton(area, file, files),
     area === 'atmosphere' ? null : loopButton(area, file),
@@ -279,7 +371,7 @@ function favoritesPage() {
     if (!files.length) continue;
     groups.push(h('section', {}, h('h2', { class: 'area', 'data-area': area }, icon(ICONS[area]), AREAS[area].label),
       h('ul', { class: 'list tiles' }, ...files.map((file) => h('li', { class: 'item', 'data-area': area },
-      editing ? playButton(area, file, files, () => favoriteSheet(file, render)) : playButton(area, file, files))))));
+      playButton(area, file, files, editing ? { onclick: () => favoriteSheet(file, render), withTags: false } : { withTags: false }))))));
   }
   page.push(h('div', { class: 'board' }, ...groups));
   if (!found.length) page.push(notice('Hier ist noch nichts.', `Tippe bei einer Datei auf den Stern, um sie ${scene === null ? 'aufzunehmen' : `„${scene}“ zuzuordnen`}.`));
@@ -299,11 +391,14 @@ function favoritesPage() {
   return page;
 }
 
-function openSheet(title, content, onclose) {
+function openSheet(title, content, onclose, closeLabel = 'Fertig') {
   const sheet = $('sheet');
   sheet.replaceChildren(h('h2', { id: 'sheet-title' }, title), ...content.filter(Boolean),
-    h('button', { class: 'btn primary', type: 'button', onclick: () => sheet.close() }, 'Fertig'));
-  sheet.onclose = onclose;
+    h('button', { class: closeLabel === 'Fertig' ? 'btn primary' : 'btn', type: 'button', onclick: () => sheet.close() }, closeLabel));
+  sheet.onclose = () => {
+    if (!sheet.open) sheet.replaceChildren(); // keine Passwoerter im Hintergrund stehen lassen
+    onclose?.();
+  };
   sheet.onclick = (event) => { if (event.target === sheet) sheet.close(); }; // Tipp daneben schliesst
   if (!sheet.open) sheet.showModal();
 }
@@ -385,6 +480,360 @@ function sceneSheet(scene) {
   ]);
 }
 
+// --- Suche nach Titel, Schlagwort und Kategorie ---
+
+const search = { text: '', tags: new Set() };
+
+/** Ein Suchwort: "*" steht fuer beliebig viele Zeichen, "?" fuer genau eines, sonst Teiltreffer. */
+function wordPattern(word) {
+  const wild = /[*?]/.test(word);
+  const body = word.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(wild ? `^${body}$` : body, 'iu');
+}
+
+function findFiles() {
+  const patterns = search.text.normalize('NFC').split(/\s+/).filter(Boolean).map(wordPattern);
+  if (!patterns.length && !search.tags.size) return null;
+  const found = [];
+  for (const [area, { files, categories }] of Object.entries(library)) {
+    for (const { name, files: inside } of [{ name: '', files }, ...categories]) {
+      for (const file of inside) {
+        const words = [file.title, ...file.title.split(/\s+/), ...file.tags, name].map((text) => text.normalize('NFC'));
+        if ([...search.tags].every((tag) => file.tags.includes(tag)) && patterns.every((p) => words.some((text) => p.test(text)))) found.push({ area, file });
+      }
+    }
+  }
+  return found;
+}
+
+function allTags() {
+  const counts = new Map();
+  for (const { file } of index.values()) for (const tag of file.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b, 'de'));
+}
+
+function searchPage() {
+  if (!library) return waiting();
+  const tags = allTags();
+  for (const tag of search.tags) if (!tags.includes(tag)) search.tags.delete(tag);
+  const results = h('div', { role: 'region', 'aria-label': 'Treffer' });
+  const show = () => {
+    const found = findFiles();
+    const groups = Object.keys(AREAS).map((area) => [area, (found ?? []).filter((hit) => hit.area === area).map(({ file }) => file)]).filter(([, files]) => files.length);
+    results.replaceChildren(...(found?.length ? [h('p', { class: 'muted', role: 'status' }, count(found.length, ['Treffer', 'Treffer'])),
+      h('div', {}, ...groups.map(([area, files]) => h('section', {}, h('h2', { class: 'area', 'data-area': area }, icon(ICONS[area]), AREAS[area].label), fileList(area, files))))]
+      : [found ? notice('Nichts gefunden.', 'Versuche ein kürzeres Wort oder weniger Schlagworte.')
+        : h('p', { class: 'muted' }, 'Suche nach Titel, Schlagwort oder Kategorie. * steht für beliebig viele Zeichen, ? für genau eines.')]));
+    refresh();
+  };
+  const input = h('input', {
+    type: 'search', class: 'field', value: search.text, placeholder: 'z. B. Wald', 'aria-label': 'Suchbegriff', autocomplete: 'off', enterkeyhint: 'search',
+    oninput: () => { search.text = input.value; show(); },
+  });
+  show();
+  setTimeout(() => { if (input.isConnected && !search.text && !search.tags.size) input.focus(); });
+  return [input, tags.length ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Schlagworte' }, ...tags.map((tag) => h('button', {
+    class: 'pick', type: 'button', 'aria-pressed': String(search.tags.has(tag)),
+    onclick: ({ currentTarget }) => {
+      if (!search.tags.delete(tag)) search.tags.add(tag);
+      currentTarget.setAttribute('aria-pressed', String(search.tags.has(tag)));
+      show();
+    },
+  }, tag))) : null, results];
+}
+
+// --- Dateien verwalten (nur Admin; der Server prueft das noch einmal) ---
+
+function adminActions(area, category, files) {
+  if (!isAdmin()) return null;
+  if (!managing) {
+    return h('div', { class: 'actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => uploadSheet(area, category) }, 'Dateien hochladen'),
+      files.length ? h('button', { class: 'btn', type: 'button', onclick: () => { managing = new Set(); render(); } }, 'Dateien verwalten') : null);
+  }
+  const all = managing.size === files.length;
+  const none = managing.size === 0;
+  return h('div', { class: 'actions' },
+    h('button', { class: 'btn primary', type: 'button', disabled: none, onclick: () => tagSheet([...managing]) }, 'Schlagworte'),
+    h('button', { class: 'btn danger', type: 'button', disabled: none, onclick: () => deleteSheet([...managing]) }, `Löschen (${managing.size})`),
+    h('button', { class: 'btn', type: 'button', onclick: () => { managing = all ? new Set() : new Set(files.map(fileKey)); redrawKeepingScroll(); } }, all ? 'Keine auswählen' : 'Alle auswählen'),
+    h('button', { class: 'btn', type: 'button', onclick: () => { managing = null; render(); } }, 'Fertig'));
+}
+
+function redrawKeepingScroll() {
+  const { scrollY } = window;
+  render();
+  window.scrollTo(0, scrollY);
+}
+
+function manageList(area, files) {
+  return h('ul', { class: 'list' }, ...files.map((file) => h('li', { class: 'item', 'data-area': area },
+    h('label', { class: 'row' },
+      h('input', {
+        type: 'checkbox', checked: managing.has(file.id),
+        onchange: () => { if (!managing.delete(file.id)) managing.add(file.id); redrawKeepingScroll(); },
+      }),
+      h('span', { class: 'text' }, h('strong', {}, file.title), h('small', {}, file.tags.join(', ') || 'keine Schlagworte'))))));
+}
+
+const byIds = (ids) => ids.map((id) => index.get(id)?.file).filter(Boolean);
+
+function tagSheet(ids) {
+  const files = byIds(ids);
+  const message = h('p', { class: 'error', role: 'alert' });
+  const change = async (tag, on) => {
+    try {
+      await api('tags', { ids, add: on ? [tag] : [], remove: on ? [] : [tag] });
+      await loadLibrary();
+      redrawKeepingScroll();
+      tagSheet(ids);
+    } catch (error) { message.textContent = error.message; }
+  };
+  const input = h('input', { type: 'text', maxlength: 40, placeholder: 'z. B. wald', 'aria-label': 'Neues Schlagwort', autocomplete: 'off', autocapitalize: 'none' });
+  openSheet(files.length === 1 ? files[0].title : `Schlagworte für ${files.length} Dateien`, [
+    allTags().length ? h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Schlagworte' }, ...allTags().map((tag) => {
+      const on = files.every((file) => file.tags.includes(tag));
+      return h('button', { class: 'pick', type: 'button', 'aria-pressed': String(on), onclick: () => change(tag, !on) }, tag);
+    })) : null,
+    h('form', { class: 'name', onsubmit: (event) => { event.preventDefault(); if (input.value.trim()) change(input.value.trim(), true); } },
+      input, h('button', { class: 'btn', type: 'submit' }, 'Hinzufügen')),
+    message,
+  ]);
+}
+
+function deleteSheet(ids) {
+  const files = byIds(ids);
+  const message = h('p', { class: 'error', role: 'alert' });
+  openSheet(files.length === 1 ? `„${files[0].title}“ löschen?` : `${files.length} Dateien löschen?`, [
+    h('p', {}, 'Sie verschwinden für alle Benutzer. Auf dem Server bleiben sie noch mindestens 30 Tage im Papierkorb.'),
+    message,
+    h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+      try {
+        const { batch, count: number } = await api('delete', { ids });
+        engine.running().filter(({ file }) => ids.includes(file.id)).forEach(({ stop }) => stop());
+        managing = null;
+        $('sheet').close();
+        await loadLibrary();
+        render();
+        toast(`${count(number, ['Datei', 'Dateien'])} gelöscht.`, 'Rückgängig', async () => {
+          try {
+            const { count: back } = await api('restore', { batch });
+            await loadLibrary();
+            render();
+            toast(`${count(back, ['Datei', 'Dateien'])} wiederhergestellt.`);
+          } catch (error) { toast(error.message); }
+        });
+      } catch (error) { message.textContent = error.message; }
+    } }, 'Löschen'),
+  ], null, 'Abbrechen');
+}
+
+let uploads = 0; // laufende Uploads, schuetzt vor versehentlichem Schliessen
+
+/** Laedt eine Datei in Teilstuecken hoch, damit weder Servergrenzen noch kurze Funkloecher stoeren. */
+async function uploadFile(file, area, category, onprogress) {
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  let received = 0;
+  let failures = 0;
+  while (true) {
+    const query = new URLSearchParams({
+      do: 'upload', id, offset: received, total: file.size, area, category, name: file.name.normalize('NFC'),
+    });
+    let response;
+    try {
+      response = await fetch(`api/action.php?${query}`, {
+        method: 'POST', headers: { 'X-RSB': '1', 'Content-Type': 'application/octet-stream' }, body: file.slice(received, received + session.chunk),
+      });
+    } catch {
+      failures += 1;
+      if (failures > 4) throw new Error('Verbindung abgebrochen');
+      await new Promise((resolve) => setTimeout(resolve, failures * 1500));
+      continue;
+    }
+    const answer = await readAnswer(response);
+    if (answer.done) return answer.id;
+    failures = answer.received > received ? 0 : failures + 1;
+    if (failures > 4) throw new Error('Der Server nimmt die Datei nicht an');
+    received = answer.received;
+    onprogress(received / file.size);
+  }
+}
+
+function uploadSheet(area, category) {
+  const names = library[area].categories.map(({ name }) => name);
+  const message = h('p', { class: 'error', role: 'alert' });
+  const target = h('input', { type: 'text', class: 'field', maxlength: 60, value: category, placeholder: 'z. B. Dark', autocomplete: 'off', oninput: () => mark() });
+  const chips = names.map((name) => h('button', { class: 'pick', type: 'button', onclick: () => { target.value = name; mark(); } }, name));
+  const mark = () => chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(names[i] === target.value.trim())));
+  mark();
+  const tags = h('input', { type: 'text', class: 'field', placeholder: 'z. B. wald, nacht', autocomplete: 'off', autocapitalize: 'none' });
+  const picker = h('input', { type: 'file', class: 'field', multiple: true, accept: '.mp3,.m4a,.wav,audio/mpeg,audio/mp4,audio/wav' });
+  const list = h('ul', { class: 'uploads' });
+  const start = h('button', { class: 'btn primary', type: 'submit' }, 'Hochladen');
+
+  const run = async (event) => {
+    event.preventDefault();
+    const files = [...picker.files];
+    message.textContent = files.length ? '' : 'Wähle zuerst Dateien aus.';
+    if (!files.length || start.disabled) return;
+    const tagList = tags.value.split(/[,;]/).map((tag) => tag.trim()).filter(Boolean);
+    const into = target.value.trim();
+    start.disabled = true;
+    uploads += 1;
+    const rows = files.map((file) => {
+      const status = h('span', {}, 'wartet');
+      const bar = h('progress', { max: 1, value: 0, 'aria-label': file.name });
+      list.append(h('li', {}, h('span', {}, file.name), status, bar));
+      return { file, status, bar };
+    });
+    const ids = [];
+    for (const { file, status, bar } of rows) {
+      status.textContent = 'lädt …';
+      try {
+        ids.push(await uploadFile(file, area, into, (part) => { bar.value = part; }));
+        bar.value = 1;
+        status.textContent = 'fertig';
+      } catch (error) {
+        bar.hidden = true;
+        status.textContent = error.message;
+        status.className = 'error';
+        if (gate) break; // abgemeldet
+      }
+    }
+    try {
+      if (ids.length && tagList.length) await api('tags', { ids, add: tagList });
+    } catch (error) { message.textContent = `Hochgeladen, aber ohne Schlagworte: ${error.message}`; }
+    uploads -= 1;
+    start.disabled = false;
+    picker.value = '';
+    if (gate) return;
+    await loadLibrary();
+    redrawKeepingScroll();
+    toast(`${ids.length} von ${count(files.length, ['Datei', 'Dateien'])} hochgeladen.`);
+  };
+  openSheet(`${AREAS[area].label}: Dateien hochladen`, [
+    h('form', { class: 'stack', onsubmit: run },
+      h('label', {}, 'Dateien (MP3, M4A, WAV)', picker),
+      names.length ? h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Vorhandene Kategorien' }, ...chips) : null,
+      h('label', {}, 'Kategorie (vorhandene oder neue)', target),
+      h('label', {}, 'Schlagworte (mit Komma getrennt)', tags),
+      message, start),
+    list,
+  ], null, 'Schließen');
+}
+
+// --- Anmeldung, Konto, Benutzer ---
+
+const passwordInput = (autocomplete) => h('input', { type: 'password', class: 'field', autocomplete, required: true, minlength: autocomplete === 'new-password' ? 12 : null });
+
+/** Formular mit Fehlerzeile; der Knopf ist waehrend der Anfrage gesperrt. */
+function accountForm(fields, label, submit) {
+  const message = h('p', { class: 'error', role: 'alert' });
+  const button = h('button', { class: 'btn primary', type: 'submit' }, label);
+  return h('form', { class: 'stack', onsubmit: async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    message.textContent = '';
+    try { await submit(); } catch (error) { message.textContent = error.message; }
+    button.disabled = false;
+  } }, ...fields.map(([text, input]) => h('label', {}, text, input)), message, button);
+}
+
+async function enter() {
+  gate = null;
+  if (await loadLibrary() || !gate) render();
+}
+
+function loginPage() {
+  const name = h('input', { type: 'text', class: 'field', autocomplete: 'username', autocapitalize: 'none', required: true });
+  const password = passwordInput('current-password');
+  return accountForm([['Name', name], ['Passwort', password]], 'Anmelden', async () => {
+    await api('login', { name: name.value, password: password.value });
+    await enter();
+  });
+}
+
+function setupPage() {
+  const code = h('input', { type: 'text', class: 'field', autocomplete: 'off', autocapitalize: 'characters', required: true });
+  const name = h('input', { type: 'text', class: 'field', autocomplete: 'username', autocapitalize: 'none', required: true });
+  const password = passwordInput('new-password');
+  return h('div', {},
+    h('p', { class: 'muted' }, 'Lege den ersten Admin an. Der Einrichtungscode steht auf dem Server in der Datei rsb_private/config/setup-code.txt.'),
+    accountForm([['Einrichtungscode', code], ['Name', name], ['Passwort (mindestens 12 Zeichen)', password]], 'Admin anlegen', async () => {
+      await api('setup', { code: code.value, name: name.value, password: password.value });
+      await enter();
+    }));
+}
+
+async function logout() {
+  if (syncTimer) pushPrefs();
+  try { await api('logout'); } catch (error) { toast(error.message); return; }
+  for (const key of await window.caches?.keys() ?? []) await (await caches.open(key)).delete('api/library.php');
+  location.hash = '';
+  lock('login');
+}
+
+function passwordSheet() {
+  const old = passwordInput('current-password');
+  const next = passwordInput('new-password');
+  openSheet('Passwort ändern', [accountForm([['Bisheriges Passwort', old], ['Neues Passwort (mindestens 12 Zeichen)', next]], 'Ändern', async () => {
+    await api('password', { old: old.value, password: next.value });
+    $('sheet').close();
+    toast('Passwort geändert. Auf anderen Geräten musst du dich neu anmelden.');
+  })], null, 'Abbrechen');
+}
+
+const roleName = (role) => (role === 'admin' ? 'Admin' : 'Benutzer');
+
+function usersPage() {
+  if (!library) return waiting();
+  if (!isAdmin()) return [notice('Nur für Admins.', 'Benutzer verwalten kann nur ein Admin.')];
+  const list = h('ul', { class: 'list' });
+  const show = ({ users }) => list.replaceChildren(...users.map((user) => h('li', {},
+    h('button', { class: 'row', type: 'button', onclick: () => userSheet(user, show) },
+      h('span', { class: 'text' }, h('strong', {}, user.name), h('small', {}, roleName(user.role) + (user.id === session.user.id ? ', das bist du' : ''))),
+      icon(ICONS.chevron)))));
+  api('users').then(show).catch((error) => list.replaceChildren(notice('Die Liste konnte nicht geladen werden.', error.message)));
+  return [
+    h('p', { class: 'muted' }, 'Benutzer können alles abspielen und eigene Favoriten anlegen. Admins können zusätzlich Dateien, Schlagworte und Benutzer verwalten.'),
+    list,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => userSheet(null, show) }, 'Benutzer anlegen')),
+  ];
+}
+
+function randomPassword() {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789'; // ohne leicht verwechselbare Zeichen
+  const pick = () => { // gleichverteilt: Werte ausserhalb des Vielfachen verwerfen
+    let value;
+    do { [value] = crypto.getRandomValues(new Uint8Array(1)); } while (value >= 248);
+    return letters[value % letters.length];
+  };
+  return Array.from({ length: 4 }, () => Array.from({ length: 4 }, pick).join('')).join('-');
+}
+
+function userSheet(user, show) {
+  const own = user?.id === session.user.id;
+  const name = h('input', { type: 'text', class: 'field', value: user?.name ?? '', autocomplete: 'off', autocapitalize: 'none', required: true });
+  const role = h('select', { class: 'field' }, ...['user', 'admin'].map((value) => h('option', { value, selected: value === user?.role }, roleName(value))));
+  const password = h('input', { type: 'text', class: 'field', value: user ? '' : randomPassword(), autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: !user, minlength: 12 });
+  const done = (answer) => { $('sheet').close(); show(answer); };
+  const form = accountForm([['Name', name], ['Rolle', role],
+    ...(own ? [] : [[user ? 'Neues Passwort (leer lassen, um es zu behalten)' : 'Startpasswort (notieren und weitergeben)', password]])], user ? 'Speichern' : 'Anlegen', async () => {
+    done(await api(user ? 'user-update' : 'user-create', { id: user?.id, name: name.value, role: role.value, password: own ? '' : password.value }));
+    if (own) { await loadLibrary(); render(); }
+  });
+  const message = h('p', { class: 'error', role: 'alert' });
+  const remove = h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+    if (!remove.dataset.sure) {
+      remove.dataset.sure = 'yes';
+      remove.textContent = `${user.name} mit allen Favoriten wirklich löschen?`;
+      return;
+    }
+    try { done(await api('user-delete', { id: user.id })); } catch (error) { message.textContent = error.message; }
+  } }, 'Benutzer löschen');
+  openSheet(user ? 'Benutzer bearbeiten' : 'Benutzer anlegen', [form, ...(user && !own ? [message, remove] : [])], null, 'Abbrechen');
+}
+
 // --- Einstellungen ---
 
 function segmented(label, key, options, onchange) {
@@ -447,6 +896,12 @@ function settingsPage() {
     h('div', { class: 'card' },
       h('label', { class: 'check' }, h('span', {}, 'Bildschirm anlassen, solange etwas läuft'), awake),
       h('button', { class: 'btn', type: 'button', onclick: reload }, 'Dateien neu einlesen')),
+    h('h2', {}, 'Konto'),
+    h('div', { class: 'card' },
+      h('p', {}, `Angemeldet als ${session?.user.name} (${isAdmin() ? 'Admin' : 'Benutzer'})`),
+      isAdmin() ? h('a', { class: 'btn', href: '#/users' }, 'Benutzer verwalten') : null,
+      h('button', { class: 'btn', type: 'button', onclick: passwordSheet }, 'Passwort ändern'),
+      h('button', { class: 'btn', type: 'button', onclick: logout }, 'Abmelden')),
     h('p', { class: 'muted' }, `Version ${VERSION}`),
   ];
 }
@@ -470,6 +925,7 @@ function renderLayers() {
 
 async function reload() {
   const ok = await loadLibrary();
+  if (gate) return;
   if (route().area !== 'settings') render();
   const total = ok && Object.values(library).reduce((sum, { files, categories }) => sum + files.length
     + categories.reduce((inner, category) => inner + category.files.length, 0), 0);
@@ -480,14 +936,14 @@ async function reload() {
 
 function refresh() {
   const running = engine.running();
-  const urls = new Set(running.map(({ file }) => file.url));
+  const ids = new Set(running.map(({ file }) => file.id));
   const { area } = route();
 
-  for (const row of main.querySelectorAll('[data-url]')) {
-    const { area: kind, url } = row.dataset;
-    const on = urls.has(url);
+  for (const row of main.querySelectorAll('[data-id]')) {
+    const { area: kind, id } = row.dataset;
+    const on = ids.has(id);
     // Sounds ohne Schleife starten bei jedem Tipp neu, alles andere schaltet um.
-    const toggles = !editing && (kind !== 'sounds' || engine.loops(kind, { url }));
+    const toggles = !editing && (kind !== 'sounds' || engine.loops(kind, { id }));
     row.classList.toggle('on', on);
     if (toggles) row.setAttribute('aria-pressed', String(on));
     else row.removeAttribute('aria-pressed');
@@ -504,7 +960,7 @@ function refresh() {
   }
   for (const row of main.querySelectorAll('[data-category]')) {
     const files = library[area].categories.find(({ name }) => name === row.dataset.category).files;
-    row.querySelector('.badge').hidden = !files.some(({ url }) => urls.has(url));
+    row.querySelector('.badge').hidden = !files.some(({ id }) => ids.has(id));
   }
   $('player').classList.toggle('empty', !running.length);
   $('running').replaceChildren(...running.map(({ area: from, file, stop }) => h('button', {
@@ -534,8 +990,13 @@ async function keepAwake() {
 engine.addEventListener('change', refresh);
 engine.addEventListener('failed', ({ detail }) => toast(`„${detail.title}“ lässt sich nicht abspielen. Prüfe Verbindung und Datei.`));
 $('stop-all').addEventListener('click', () => engine.stopAll());
-$('back').addEventListener('click', () => { location.hash = `#/${route().area}`; });
-window.addEventListener('hashchange', render);
+$('back').addEventListener('click', () => {
+  const { area, category } = route();
+  location.hash = `#/${category !== null ? area : area === 'users' ? 'settings' : lastPage}`;
+});
+window.addEventListener('hashchange', () => { managing = null; render(); });
+window.addEventListener('pagehide', () => { if (syncTimer) pushPrefs(); });
+window.addEventListener('beforeunload', (event) => { if (uploads > 0) event.preventDefault(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { engine.resume(); keepAwake(); }
 });
@@ -545,9 +1006,10 @@ document.addEventListener('click', () => {
   if (first && preloadFiles.length) preload(preloadFiles);
 }, { capture: true });
 
+if (location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname)) location.protocol = 'https:';
 render();
-loadLibrary().then(render);
+loadLibrary().then(() => { if (!gate) render(); });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register(`service-worker.js?v=${encodeURIComponent(VERSION)}`).catch(() => {});
 
-export { engine, settings }; // fuer die automatischen Tests
+export { engine, settings, library }; // fuer die automatischen Tests

@@ -1,4 +1,4 @@
-// Haelt nur die App-Oberflaeche vor. Audiodateien laufen am Service Worker vorbei,
+// Haelt nur die App-Oberflaeche und die letzte Dateiliste vor. Audiodateien laufen am Service Worker vorbei,
 // weil Safari sie in Teilstuecken (Range) anfordert, die der Cache nicht beantworten kann.
 const VERSION = new URL(self.location.href).searchParams.get('v') || '0';
 const CACHE = `rsb-${VERSION}`;
@@ -25,7 +25,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/audio/')) return;
+  if (event.request.method !== 'GET' || url.origin !== location.origin || (url.pathname.includes('/api/') && !url.pathname.endsWith('/library.php'))) return;
   // Erst Netz, dann Cache: neue Dateien und Versionen erscheinen sofort.
   event.respondWith(fetch(event.request).then((response) => {
     if (response.ok) {

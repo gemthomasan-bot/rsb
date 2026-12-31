@@ -1,5 +1,10 @@
-# Audiodateien gehoeren auf den Server, nicht ins (oeffentliche) Repository
-/rsb.gemor.de/audio/**/*.*
-!/rsb.gemor.de/audio/**/.gitkeep
-/dist/
+# Audiodateien, Datenbank und Einrichtungscode gehoeren auf den Server, nicht ins (oeffentliche) Repository
+/rsb.gemor.de/audio/
+/rsb_private/audio/**/*.*
+!/rsb_private/audio/**/.gitkeep
+/rsb_private/database/
+/rsb_private/config/
+/rsb_private/upload/
+/rsb_private/trash/
+/rsb_private/logs/
 /tests/out/

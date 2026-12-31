@@ -1,0 +1,4 @@
+# Sicherheitsnetz, falls dieser Ordner doch einmal ueber das Web erreichbar ist
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>

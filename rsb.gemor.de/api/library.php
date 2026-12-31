@@ -1,18 +1,18 @@
 <?php
 declare(strict_types=1);
 
-// Nimmt bewusst keine Parameter entgegen, damit ueber die Adresse
-// keine anderen Ordner erreichbar sind.
-
-ini_set('display_errors', '0');
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-cache');
-header('X-Content-Type-Options: nosniff');
-
 require dirname(__DIR__) . '/private.php';
+require privateDir() . '/src/bootstrap.php';
+require privateDir() . '/src/auth.php';
 require privateDir() . '/src/library.php';
+require privateDir() . '/src/files.php';
 
-echo json_encode(
-    readLibrary(dirname(__DIR__) . '/audio'),
-    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
-);
+$user = requireUser();
+adoptPublicFiles(dirname(__DIR__) . '/audio');
+$prefs = query('SELECT prefs FROM users WHERE id = ?', [$user['id']])->fetchColumn();
+respond([
+    'user'    => $user,
+    'prefs'   => $prefs ? json_decode($prefs) : null,
+    'chunk'   => uploadChunkBytes(),
+    'library' => readLibrary(),
+]);

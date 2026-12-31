@@ -4,6 +4,7 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { admin, client } = require('./helper.cjs');
 
 const BASE = process.env.RSB_URL ?? 'http://127.0.0.1:8099/';
 const OUT = `${__dirname}/out`;
@@ -12,6 +13,13 @@ fs.mkdirSync(OUT, { recursive: true });
 async function run(part) {
   const browser = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true });
+  // Jeder Teil hat ein eigenes Konto, damit sich die Favoriten nicht in die Quere kommen.
+  const { action: asAdmin } = await admin();
+  const role = part === 'verwaltung' ? 'admin' : 'user';
+  const login = { name: `test-${part}`, password: 'geheim-geheim-1' };
+  await asAdmin('user-create', { ...login, role });
+  const { cookie } = await client(login);
+  if (part !== 'verwaltung') await context.addCookies([{ name: 'rsb_session', value: cookie.split('=')[1], url: BASE }]);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -129,7 +137,7 @@ async function run(part) {
     await step('Grosse Sounds werden gestreamt', async () => {
       await page.evaluate(() => {
         const file = [...window.engine.buffers.keys()].find((url) => url.includes('Explosion'));
-        window.engine.playSound({ title: 'Gross', url: file, size: 5e6 });
+        window.engine.playSound({ id: 'gross', title: 'Gross', url: file, size: 5e6 });
       });
       await page.waitForTimeout(500);
       assert.ok(await level('sounds') > 0.001);
@@ -157,7 +165,7 @@ async function run(part) {
       await slide('Regen', 0.4);
       await page.waitForTimeout(5000); // Meldung ausblenden lassen
       await page.screenshot({ path: `${OUT}/4-einstellungen.png` });
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('rsb-settings')));
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((name) => name.startsWith('rsb-settings')))));
       assert.equal(saved.volumes.ambient, 0.6);
       assert.deepEqual(Object.values(saved.layers), [0.4]);
     });
@@ -195,20 +203,22 @@ async function run(part) {
     });
 
     await step('Schleife im Lauf einschalten: nur die juengste Ueberlagerung wiederholt', async () => {
-      await row('Schwerthieb').click();
-      await row('Schwerthieb').click();
+      await loop('Explosion').click(); // war noch an; 2 s lang, das laesst Zeit zum Umschalten
+      await row('Explosion').click();
+      await row('Explosion').click();
       await page.waitForFunction(() => window.engine.shots.size === 2);
-      await loop('Schwerthieb').click();
-      await page.waitForTimeout(2500);
+      await loop('Explosion').click();
+      await page.waitForTimeout(3500);
       assert.equal(await page.evaluate(() => window.engine.shots.size), 1);
-      await row('Schwerthieb').click();
+      await row('Explosion').click();
       await playing(0);
     });
 
     await step('Grosser Sound (gestreamt) wiederholt ebenfalls', async () => {
       await page.evaluate(() => {
         const url = [...window.engine.buffers.keys()].find((key) => key.includes('Schwerthieb'));
-        window.engine.playSound({ title: 'Gross', url, size: 5e6 });
+        window.settings.loops.gross = true;
+        window.engine.playSound({ id: 'gross', title: 'Gross', url, size: 5e6 });
       });
       await page.waitForTimeout(3500);
       assert.equal(await page.evaluate(() => window.engine.shots.size), 1);
@@ -304,7 +314,7 @@ async function run(part) {
       await page.click('.toast.show button');
       await row('Dorffest').waitFor();
       await chip('Verlies').click();
-      await page.click('text=„Verlies“ bearbeiten');
+      await page.click('main >> text=„Verlies“ bearbeiten');
       await sheet.getByLabel('Name der Kategorie').fill('Kerker');
       await sheet.getByText('Umbenennen').click();
       assert.equal((await titles()).length, 3);
@@ -334,18 +344,138 @@ async function run(part) {
       await page.click('[data-stop-all]');
     });
 
+    await step('Favoriten folgen dem Konto auf ein anderes Geraet', async () => {
+      await page.waitForTimeout(1200); // Abgleich ist leicht verzoegert
+      const other = await browser.newContext();
+      await other.addCookies([{ name: 'rsb_session', value: cookie.split('=')[1], url: BASE }]);
+      const second = await other.newPage();
+      await second.goto(BASE);
+      await second.locator('main .pick', { hasText: 'Kerker' }).waitFor();
+      assert.equal(await second.locator('main .row').count(), 6);
+      await other.close();
+    });
+
     await step('Nach Neustart oeffnet die App mit den Favoriten', async () => {
       await page.goto('about:blank');
       await page.goto(BASE);
       await row('Schwerthieb').waitFor();
       assert.equal(await page.locator('[data-title]').textContent(), 'Favoriten');
       await page.evaluate(() => {
-        const saved = JSON.parse(localStorage.getItem('rsb-settings'));
+        const key = Object.keys(localStorage).find((name) => name.startsWith('rsb-settings'));
+        const saved = JSON.parse(localStorage.getItem(key));
+        saved.savedAt = Date.now();
         saved.favorites['audio/Sounds/Weg.mp3'] = [saved.scene];
-        localStorage.setItem('rsb-settings', JSON.stringify(saved));
+        localStorage.setItem(key, JSON.stringify(saved));
       });
       await page.reload();
       await page.getByText('1 Favorit fehlt').waitFor();
+    });
+  }
+
+  if (part === 'verwaltung') {
+    const sheet = page.locator('[data-sheet]');
+    const mp3 = `${process.env.RSB_PRIVATE}/audio/Sounds/Kampf/Schwerthieb.mp3`;
+
+    await step('Anmelden: falsches Passwort wird erklaert, richtiges fuehrt hinein', async () => {
+      await page.getByLabel('Name').fill(login.name);
+      await page.getByLabel('Passwort').fill('falsch');
+      assert.equal(await page.locator('.tabs').isVisible(), false);
+      await shot('10-anmelden');
+      await page.click('main button');
+      await page.getByText('Name oder Passwort stimmt nicht').waitFor();
+      await page.getByLabel('Passwort').fill(login.password);
+      await page.click('main button');
+      await page.locator('.tabs').waitFor();
+    });
+
+    await step('Mehrere Dateien mit Schlagworten in neue Kategorie hochladen', async () => {
+      await go('sounds');
+      await page.click('text=Dateien hochladen');
+      await sheet.getByLabel('Dateien (MP3').setInputFiles([
+        { name: 'Türe knarrt.mp3', mimeType: 'audio/mpeg', buffer: fs.readFileSync(mp3) },
+        { name: 'Glas.mp3', mimeType: 'audio/mpeg', buffer: Buffer.concat([fs.readFileSync(mp3), Buffer.alloc(3e6)]) }, // mehrere Teilstuecke
+        { name: 'Falsch.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('kein Ton') },
+      ]);
+      await sheet.getByLabel('Kategorie (').fill('Haus & Hof');
+      await sheet.getByLabel('Schlagworte (').fill('Taverne, holz');
+      await sheet.getByRole('button', { name: 'Hochladen' }).click();
+      await sheet.getByText('keine passende Audiodatei').waitFor();
+      await page.waitForTimeout(500);
+      await shot('11-hochladen');
+      await sheet.getByRole('button', { name: 'Schließen' }).click();
+      await row('Haus & Hof').click();
+      await row('Türe knarrt').waitFor();
+      assert.equal(await page.locator('main .row').count(), 2);
+      assert.equal(await row('Glas').locator('small').textContent(), 'holz, taverne');
+      await row('Türe knarrt').click();
+      await page.waitForFunction(() => window.engine.shots.size === 1);
+    });
+
+    await step('Suche nach Schlagwort, Teilwort und Platzhalter', async () => {
+      await page.click('.search');
+      const found = () => page.locator('main .row strong').allTextContents();
+      const input = page.getByLabel('Suchbegriff');
+      await input.fill('tav');
+      assert.deepEqual(await found(), ['Glas', 'Türe knarrt']);
+      await shot('12-suche');
+      await input.fill('T?re');
+      assert.deepEqual(await found(), ['Türe knarrt']);
+      await input.fill('taverne glas');
+      assert.deepEqual(await found(), ['Glas']);
+      await input.fill('(');
+      assert.deepEqual(await found(), []);
+      await input.fill('');
+      await page.locator('main .chips .pick', { hasText: 'holz' }).click();
+      assert.equal((await found()).length, 2);
+    });
+
+    await step('Schlagworte aendern', async () => {
+      await go('sounds', 'Haus & Hof');
+      await page.click('text=Dateien verwalten');
+      await row('Glas').click();
+      await page.getByRole('button', { name: 'Schlagworte' }).click();
+      await sheet.getByLabel('Neues Schlagwort').fill('Scherben');
+      await sheet.getByText('Hinzufügen').click();
+      await sheet.locator('.pick[aria-pressed="true"]', { hasText: 'scherben' }).waitFor();
+      await sheet.locator('.pick', { hasText: 'holz' }).click();
+      await sheet.locator('.pick[aria-pressed="false"]', { hasText: 'holz' }).waitFor();
+      await sheet.getByText('Fertig').click();
+      assert.equal(await row('Glas').locator('small').textContent(), 'scherben, taverne');
+      await shot('13-verwalten');
+    });
+
+    await step('Loeschen mit Rueckfrage und Rueckgaengig', async () => {
+      await page.click('text=Alle auswählen');
+      await page.getByRole('button', { name: 'Löschen (2)' }).click();
+      await sheet.getByRole('button', { name: 'Löschen' }).click();
+      await page.getByText('Diese Kategorie gibt es nicht mehr').waitFor();
+      await page.click('.toast.show button');
+      await row('Türe knarrt').waitFor();
+      assert.equal(await row('Glas').locator('small').textContent(), 'scherben, taverne');
+    });
+
+    await step('Benutzer anlegen und loeschen', async () => {
+      await go('settings');
+      await page.click('text=Benutzer verwalten');
+      await page.click('text=Benutzer anlegen');
+      await sheet.getByLabel('Name').fill('Mitspieler');
+      assert.match(await sheet.getByLabel('Startpasswort').inputValue(), /^[a-z0-9-]{19}$/);
+      await sheet.getByRole('button', { name: 'Anlegen' }).click();
+      await row('Mitspieler').waitFor();
+      await shot('14-benutzer');
+      await row('Mitspieler').click();
+      await sheet.getByText('Benutzer löschen').click();
+      await sheet.getByText('wirklich löschen').click();
+      await row('Mitspieler').waitFor({ state: 'detached' });
+    });
+
+    await step('Abmelden sperrt die App, auch nach Neuladen', async () => {
+      await go('settings');
+      await page.click('text=Abmelden');
+      await page.getByLabel('Passwort').waitFor();
+      await page.reload();
+      await page.getByLabel('Passwort').waitFor();
+      assert.equal(await page.locator('.tabs').isVisible(), false);
     });
   }
 
@@ -394,7 +524,7 @@ async function run(part) {
   await browser.close();
 }
 
-const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'oberflaeche'];
-Promise.all(parts.map(run))
+const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'verwaltung', 'oberflaeche'];
+admin().then(() => Promise.all(parts.map(run)))
   .then(() => console.log('Alle Tests bestanden.'))
   .catch((error) => { console.error(error); process.exit(1); });
