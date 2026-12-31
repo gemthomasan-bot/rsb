@@ -1,6 +1,6 @@
 // Browsertest. Vorher: Demo-Klaenge erzeugen und "php -S 127.0.0.1:8099 -t rsb.gemor.de" starten.
 // Aufruf: node tests/app.test.cjs   (braucht Playwright mit Chromium)
-// Die drei Teile sind unabhaengig und laufen parallel; einzeln: node tests/app.test.cjs musik
+// Die vier Teile sind unabhaengig und laufen parallel; einzeln: node tests/app.test.cjs musik
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -165,6 +165,73 @@ async function run(part) {
     });
   }
 
+  if (part === 'schleifen') {
+    const loop = (title) => page.getByLabel(`${title} in Schleife`);
+    const playing = (n) => page.waitForFunction((count) => window.engine.running().length === count, n, { timeout: 12000 });
+
+    await step('Mehrere Sounds in Schleife, zweiter Tipp stoppt nur diesen', async () => {
+      await go('sounds', 'Kampf');
+      assert.equal(await loop('Explosion').getAttribute('aria-pressed'), 'false');
+      await loop('Explosion').click();
+      await loop('Schwerthieb').click();
+      await row('Explosion').click();
+      await row('Schwerthieb').click();
+      await page.waitForTimeout(3500); // laenger als beide Dateien
+      assert.equal(await page.evaluate(() => window.engine.shots.size), 2);
+      await shot('6-schleifen');
+      await row('Explosion').click();
+      await playing(1);
+      assert.ok(await level('sounds') > 0.0001);
+    });
+
+    await step('Schleife im Lauf ausschalten: Sound endet von selbst', async () => {
+      await loop('Schwerthieb').click();
+      await playing(0);
+    });
+
+    await step('Schleife im Lauf einschalten: nur die juengste Ueberlagerung wiederholt', async () => {
+      await row('Schwerthieb').click();
+      await row('Schwerthieb').click();
+      await page.waitForFunction(() => window.engine.shots.size === 2);
+      await loop('Schwerthieb').click();
+      await page.waitForTimeout(2500);
+      assert.equal(await page.evaluate(() => window.engine.shots.size), 1);
+      await row('Schwerthieb').click();
+      await playing(0);
+    });
+
+    await step('Grosser Sound (gestreamt) wiederholt ebenfalls', async () => {
+      await page.evaluate(() => {
+        const url = [...window.engine.buffers.keys()].find((key) => key.includes('Schwerthieb'));
+        window.engine.playSound({ title: 'Gross', url, size: 5e6 });
+      });
+      await page.waitForTimeout(3500);
+      assert.equal(await page.evaluate(() => window.engine.shots.size), 1);
+      await page.click('[data-stop-all]');
+      await playing(0);
+    });
+
+    await step('Ambient ohne Schleife spielt ganz durch und endet ohne Fehlermeldung', async () => {
+      await go('ambient', 'Natur');
+      assert.equal(await loop('Regen').getAttribute('aria-pressed'), 'true');
+      await loop('Regen').click();
+      await row('Regen').click();
+      await row('Wind').click();
+      await page.waitForFunction(() => window.engine.ambient.size === 2);
+      const began = Date.now();
+      await playing(1); // Wind laeuft weiter
+      assert.ok(Date.now() - began > 8300, `nach ${Date.now() - began} ms beendet`);
+      assert.equal(await page.locator('.toast.show').count(), 0);
+    });
+
+    await step('Schleifen-Wahl bleibt nach Neuladen', async () => {
+      await page.reload();
+      await loop('Regen').waitFor();
+      assert.equal(await loop('Regen').getAttribute('aria-pressed'), 'false');
+      assert.equal(await loop('Wind').getAttribute('aria-pressed'), 'true');
+    });
+  }
+
   if (part === 'oberflaeche') {
     await step('Titelende: naechster Titel der Kategorie', async () => {
       await setting({ afterTrack: 'next' });
@@ -205,7 +272,7 @@ async function run(part) {
   await browser.close();
 }
 
-const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'oberflaeche'];
+const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'oberflaeche'];
 Promise.all(parts.map(run))
   .then(() => console.log('Alle Tests bestanden.'))
   .catch((error) => { console.error(error); process.exit(1); });

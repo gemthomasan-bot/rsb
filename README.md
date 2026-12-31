@@ -51,8 +51,9 @@ rsb.gemor.de/audio/
 ## Verhalten
 
 - **Atmosphäre:** immer ein Titel. Ein neuer wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende wiederholt er sich, oder der nächste Titel der Kategorie folgt.
-- **Ambient:** beliebig viele Klänge gleichzeitig, in Endlosschleife.
-- **Sounds:** einmalig, dürfen sich überlagern.
+- **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
+- **Sounds:** beliebig viele gleichzeitig, standardmäßig einmalig. Ohne Schleife startet jeder Tipp den Sound zusätzlich, mit Schleife schaltet er ein und aus.
+- **Schleife:** Taste neben jedem Ambient-Klang und Sound. Sie wirkt auch, während die Datei läuft, und bleibt je Datei gespeichert.
 - **Regler:** Gesamt, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
 
 ## Bekannte Grenzen

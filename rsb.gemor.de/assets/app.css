@@ -60,6 +60,10 @@ main > h2:first-child { margin-top: 4px; }
 .row strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .row small { color: var(--muted); font-size: 14px; }
 .row.on { border-color: var(--area); box-shadow: inset 0 0 0 1px var(--area); }
+.item { display: flex; gap: 8px; min-width: 0; }
+.item .row { flex: 1; width: auto; min-width: 0; }
+.loop { flex: none; width: 56px; display: grid; place-items: center; background: none; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+.loop[aria-pressed="true"] { background: var(--area); border-color: var(--area); color: var(--on-area); }
 .badge { flex: none; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--area); color: var(--on-area); }
 
 .notice { padding: 20px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }

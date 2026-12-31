@@ -8,6 +8,9 @@ const AMBIENT_FADE = 1;          // weiches Ein-/Ausschalten von Ambient
 const STREAM_FROM_BYTES = 3e6;   // groessere Sounds werden gestreamt statt komplett dekodiert
 const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speicher (Bytes)
 
+/** Schluessel einer Datei fuer gespeicherte Vorlieben, ohne die Aenderungszeit in der Adresse. */
+export const fileKey = (file) => file.url.replace(/\?.*$/, '');
+
 /** Reglerstellung 0..1 zu Verstaerkung; quadratisch, weil das Ohr nicht linear hoert. */
 const loudness = (level) => level * level;
 
@@ -144,7 +147,7 @@ class Deck {
 }
 
 export class Engine extends EventTarget {
-  /** settings: { volumes: {master, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack } */
+  /** settings: { volumes: {master, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack, loops } */
   constructor(settings) {
     super();
     this.settings = settings;
@@ -186,6 +189,7 @@ export class Engine extends EventTarget {
     if (!this.ctx) return;
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     for (const deck of [...this.audibleMusic, ...this.ambient.values()]) deck.resume();
+    for (const shot of this.shots) shot.resume();
   }
 
   changed() { this.dispatchEvent(new Event('change')); }
@@ -198,6 +202,21 @@ export class Engine extends EventTarget {
   }
 
   musicFade() { return this.settings.mode === 'fade' ? this.settings.fadeSeconds : 0; }
+
+  // --- Schleifen: je Datei gemerkt; Ambient laeuft ohne eigene Wahl in Schleife, Sounds nicht ---
+
+  loops(area, file) { return this.settings.loops[fileKey(file)] ?? area === 'ambient'; }
+
+  /** Wirkt sofort: Ausschalten laesst den laufenden Durchgang noch zu Ende spielen. */
+  setLoop(file, on) {
+    this.settings.loops[fileKey(file)] = on;
+    const shots = [...this.shots].filter((shot) => shot.file.url === file.url);
+    // Bei mehreren Ueberlagerungen wiederholt nur die juengste, sonst schaukelt es sich auf.
+    shots.forEach((shot, i) => shot.setLoop(on && i === shots.length - 1));
+    this.changed();
+  }
+
+  isPlaying(file) { return this.running().some((entry) => entry.file.url === file.url); }
 
   // --- Atmosphaere: immer nur ein Titel, neuer loest alten ab ---
 
@@ -248,7 +267,7 @@ export class Engine extends EventTarget {
     this.changed();
   }
 
-  // --- Ambient: beliebig viele Schichten in Endlosschleife ---
+  // --- Ambient: beliebig viele Schichten gleichzeitig ---
 
   async toggleAmbient(file, level = 1) {
     this.unlock();
@@ -256,10 +275,11 @@ export class Engine extends EventTarget {
     const forget = () => { if (this.ambient.get(file.url) === deck) this.ambient.delete(file.url); };
     const deck = new Deck(this.ctx, this.buses.ambient, {
       file, level,
-      loopFade: () => AMBIENT_LOOP_FADE,
-      next: (current) => current,
+      // Ohne Schleife keine Blende, sonst wuerde das Ende abgeschnitten.
+      loopFade: () => (this.loops('ambient', file) ? AMBIENT_LOOP_FADE : 0),
+      next: (current) => (this.loops('ambient', file) ? current : null),
       onChange: () => {},
-      onEnd: () => { forget(); this.failed(file); this.changed(); },
+      onEnd: (error) => { forget(); if (error) this.failed(file); this.changed(); },
     });
     this.ambient.set(file.url, deck);
     this.changed();
@@ -282,7 +302,7 @@ export class Engine extends EventTarget {
 
   setLayerLevel(url, level) { this.ambient.get(url)?.setLevel(level); }
 
-  // --- Sounds: einmalig, duerfen sich ueberlagern ---
+  // --- Sounds: ueberlagern sich; mit Schleife laeuft jeder Sound nur einmal gleichzeitig ---
 
   loadSound(file) {
     let entry = this.buffers.get(file.url);
@@ -319,6 +339,7 @@ export class Engine extends EventTarget {
 
   async playSound(file) {
     this.unlock();
+    if (this.loops('sounds', file) && this.isPlaying(file)) { this.stopSounds(file.url); return; }
     const epoch = this.soundEpoch;
     if (file.size > STREAM_FROM_BYTES) { this.streamSound(file); return; }
     let buffer;
@@ -329,12 +350,17 @@ export class Engine extends EventTarget {
       return;
     }
     if (epoch !== this.soundEpoch) return; // inzwischen wurde gestoppt
+    const loop = this.loops('sounds', file);
+    if (loop && this.isPlaying(file)) return; // doppelt getippt, waehrend geladen wurde
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
+    source.loop = loop;
     const fader = new Fader(this.ctx, this.buses.sounds, true);
     source.connect(fader.node);
     const shot = {
       file,
+      setLoop: (on) => { source.loop = on; },
+      resume: () => {},
       stop: () => {
         fader.fade(false, 0.05);
         source.stop(this.ctx.currentTime + 0.1);
@@ -351,8 +377,19 @@ export class Engine extends EventTarget {
 
   async streamSound(file) {
     const forget = () => { if (this.shots.delete(shot)) this.changed(); };
-    const deck = new Deck(this.ctx, this.buses.sounds, { file, onChange: () => {}, onEnd: forget });
-    const shot = { file, stop: () => deck.stop(0.05) };
+    let loop = this.loops('sounds', file);
+    const deck = new Deck(this.ctx, this.buses.sounds, {
+      file,
+      next: (current) => (loop ? current : null),
+      onChange: () => {},
+      onEnd: (error) => { forget(); if (error) this.failed(file); },
+    });
+    const shot = {
+      file,
+      setLoop: (on) => { loop = on; },
+      resume: () => deck.resume(),
+      stop: () => deck.stop(0.05),
+    };
     this.shots.add(shot);
     this.changed();
     try {

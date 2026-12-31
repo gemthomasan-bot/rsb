@@ -1,4 +1,4 @@
-import { Engine } from './engine.js';
+import { Engine, fileKey } from './engine.js';
 
 const VERSION = document.body.dataset.version;
 const STORE = 'rsb-settings';
@@ -16,7 +16,7 @@ const main = $('main');
 
 const settings = {
   volumes: { master: 0.9, atmosphere: 0.8, ambient: 0.7, sounds: 0.9 },
-  mode: 'fade', fadeSeconds: 4, afterTrack: 'repeat', wakeLock: true, layers: {},
+  mode: 'fade', fadeSeconds: 4, afterTrack: 'repeat', wakeLock: true, layers: {}, loops: {},
 };
 try {
   const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
@@ -53,6 +53,7 @@ const ICONS = {
   chevron: '<path d="M9 5l7 7-7 7"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  loop: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
 };
 
@@ -146,15 +147,30 @@ function areaPage(area, categoryName) {
 const notice = (title, text, action) => h('div', { class: 'notice' }, h('strong', {}, title), h('p', {}, text), action);
 
 function fileList(area, files) {
-  return h('ul', { class: 'list' }, ...files.map((file) => h('li', {},
+  return h('ul', { class: 'list' }, ...files.map((file) => h('li', { class: 'item' },
     h('button', { class: 'row', type: 'button', 'data-url': file.url, onclick: () => press(area, file, files) },
       icon(ICONS.play), h('span', { class: 'text' }, h('strong', {}, file.title)),
-      h('span', { class: 'badge', hidden: true }, 'läuft')))));
+      h('span', { class: 'badge', hidden: true }, 'läuft')),
+    area === 'atmosphere' ? null : loopButton(area, file))));
+}
+
+function loopButton(area, file) {
+  const button = h('button', {
+    class: 'loop', type: 'button', title: 'Schleife',
+    'aria-label': `${file.title} in Schleife`, 'aria-pressed': String(engine.loops(area, file)),
+    onclick: () => {
+      const on = !engine.loops(area, file);
+      button.setAttribute('aria-pressed', String(on));
+      engine.setLoop(file, on);
+      save();
+    },
+  }, icon(ICONS.loop));
+  return button;
 }
 
 function press(area, file, files) {
   if (area === 'sounds') engine.playSound(file);
-  else if (area === 'ambient') engine.toggleAmbient(file, settings.layers[layerKey(file)] ?? 1);
+  else if (area === 'ambient') engine.toggleAmbient(file, settings.layers[fileKey(file)] ?? 1);
   else if (engine.music?.file.url === file.url) engine.stopMusic();
   else engine.playMusic(file, files);
 }
@@ -203,7 +219,6 @@ function slider(label, { value, min = 0, max = 1, step = 0.01, format, oninput, 
 }
 
 const percent = (value) => `${Math.round(value * 100)} %`;
-const layerKey = (file) => file.url.replace(/\?.*$/, '');
 
 function settingsPage() {
   const volume = (name, label) => slider(label, {
@@ -249,7 +264,7 @@ function renderLayers() {
     h('h2', {}, 'Laufende Ambient-Klänge'),
     h('div', { class: 'card' }, ...layers.map(({ file, level }) => slider(file.title, {
       value: level, format: percent, area: 'ambient',
-      oninput: (value) => { engine.setLayerLevel(file.url, value); settings.layers[layerKey(file)] = value; },
+      oninput: (value) => { engine.setLayerLevel(file.url, value); settings.layers[fileKey(file)] = value; },
     }))),
   ] : []));
 }
@@ -273,13 +288,14 @@ function refresh() {
     const on = urls.has(row.dataset.url);
     row.classList.toggle('on', on);
     row.querySelector('.badge').hidden = !on;
-    if (area !== 'sounds') {
-      row.setAttribute('aria-pressed', String(on));
-      const wanted = on ? 'stop' : 'play';
-      if (row.dataset.icon !== wanted) {
-        row.dataset.icon = wanted;
-        row.querySelector('.icon').replaceWith(icon(ICONS[wanted]));
-      }
+    // Sounds ohne Schleife starten bei jedem Tipp neu, alles andere schaltet um.
+    const toggles = area !== 'sounds' || row.parentElement.querySelector('.loop').getAttribute('aria-pressed') === 'true';
+    if (toggles) row.setAttribute('aria-pressed', String(on));
+    else row.removeAttribute('aria-pressed');
+    const wanted = on && toggles ? 'stop' : 'play';
+    if ((row.dataset.icon ?? 'play') !== wanted) {
+      row.dataset.icon = wanted;
+      row.querySelector('.icon').replaceWith(icon(ICONS[wanted]));
     }
   }
   for (const row of main.querySelectorAll('[data-category]')) {
