@@ -147,7 +147,32 @@ const ICONS = {
   play: '<path d="M8 5l11 7-11 7z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
+  shuffle: '<path d="M16 4h4v4M4 20L20 4M20 16v4h-4M14.5 14.5L20 20M4 4l5.5 5.5"/>',
+  repeatOne: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3M11 10.5l1.5-1v5"/>',
+  once: '<path d="M4 12h12M11 7l5 5-5 5M20 5v14"/>',
+  next: '<path d="M6 5l9 7-9 7zM19 5v14"/>',
+  fade: '<path d="M3 6c9 0 9 12 18 12M3 18c9 0 9-12 18-12"/>',
+  cut: '<path d="M3 18h9V6h9"/>',
+  edit: '<path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  keep: '<path d="M6 4h12v16l-6-4-6 4zM12 7v5M9.5 9.5h5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/>',
+  select: '<path d="M3.5 6.5L5 8l3-3.5M3.5 14.5L5 16l3-3.5M12 6.5h8M12 14.5h8"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5v.01"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  all: '<path d="M2 13l4 4 8-9M12 16l1 1 8-9"/>',
 };
+
+/** Knopf nur mit Icon; die Bezeichnung steht fuer Screenreader und als Tooltip dran. */
+function iconButton(name, label, onclick, { kind = '', number = 0, ...props } = {}) {
+  return h('button', { class: `tool ${kind}`.trim(), type: 'button', title: label, 'aria-label': label, onclick: onclick ?? (() => {}), ...props },
+    icon(ICONS[name]), number ? h('small', {}, String(number)) : null);
+}
+
+/** Kopfzeile einer Seite: links Kategorien oder Schalter, rechts die Werkzeuge. */
+const bar = (left, ...tools) => (left || tools.some(Boolean) ? h('div', { class: 'bar' }, left ?? h('span', {}), h('div', { class: 'tools' }, ...tools.filter(Boolean))) : null);
 
 let toastTimer;
 function toast(text, actionLabel, action) {
@@ -202,6 +227,7 @@ function render() {
   if (gate) {
     $('title').textContent = gate === 'login' ? 'Anmelden' : 'Einrichten';
     $('back').hidden = true;
+    showVolume(null);
     main.dataset.area = 'login';
     main.replaceChildren(gate === 'login' ? loginPage() : setupPage());
     return;
@@ -216,6 +242,7 @@ function render() {
     if (tab.dataset.tab === (area === 'users' ? 'settings' : area)) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  showVolume(area);
   main.dataset.area = area;
   if (area !== 'search') lastPage = location.hash.replace(/^#\/?/, '') || area;
   const page = { settings: settingsPage, favorites: favoritesPage, search: searchPage, users: usersPage, sets: () => setsPage(category) }[area] ?? (() => areaPage(area, category));
@@ -231,27 +258,42 @@ function waiting() {
     : [h('p', { class: 'muted' }, 'Dateien werden geladen …')];
 }
 
+/** Regler des Bereichs in der Kopfzeile; derselbe Wert wie in den Einstellungen. */
+function showVolume(area) {
+  const input = $('volume');
+  input.hidden = !AREAS[area];
+  if (input.hidden) return;
+  input.dataset.area = area;
+  input.value = settings.volumes[area];
+  input.setAttribute('aria-label', `Lautstärke ${AREAS[area].label}`);
+  input.setAttribute('aria-valuetext', percent(settings.volumes[area]));
+}
+
 function areaPage(area, categoryName) {
   if (!library) return waiting();
   const { label, item } = AREAS[area];
   const { files, categories } = library[area];
-  const page = CHANNELS.includes(area) ? [...(area === 'music' ? [afterSwitch('music')] : []), modeSwitch()] : [];
+  const page = [];
+  const modes = CHANNELS.includes(area) ? modeBar(area) : null;
 
   if (categoryName !== null) {
     const category = categories.find(({ name }) => name === categoryName);
     if (!category) return [notice('Diese Kategorie gibt es nicht mehr.', `Gehe zurück zu ${label}.`)];
     if (area === 'sounds') preload(category.files);
     // Direkt zwischen Kategorien springen, ohne den Umweg ueber die Uebersicht
+    const tools = adminTools(area, category.name, category.files);
     if (categories.length > 1) {
-      page.unshift(h('nav', { class: 'chips', 'aria-label': 'Kategorien' }, ...categories.map(({ name }) => h('a', {
+      page.push(bar(h('nav', { class: 'chips', 'aria-label': 'Kategorien' }, ...categories.map(({ name }) => h('a', {
         class: 'pick', href: `#/${area}/${encodeURIComponent(name)}`, 'aria-current': name === categoryName ? 'page' : null,
-      }, name))));
+      }, name))), ...tools), modes);
+    } else {
+      page.push(bar(modes, ...tools));
     }
     page.push(category.files.length ? fileList(area, category.files)
-      : notice('Diese Kategorie ist noch leer.', isAdmin() ? 'Lade hier die ersten Dateien hoch.' : 'Ein Admin kann hier Dateien hochladen.'));
-    page.push(adminActions(area, category.name, category.files));
+      : notice('Diese Kategorie ist noch leer.', isAdmin() ? 'Lade über das Upload-Symbol oben die ersten Dateien hoch.' : 'Ein Admin kann hier Dateien hochladen.'));
     return page;
   }
+  page.push(bar(modes, ...adminTools(area, '', files)));
   if (categories.length) {
     page.push(h('ul', { class: 'list' }, ...categories.map(({ name, files: inside }) => h('li', {},
       h('a', { class: 'row', href: `#/${area}/${encodeURIComponent(name)}`, 'data-category': name },
@@ -266,9 +308,8 @@ function areaPage(area, categoryName) {
     page.push(fileList(area, files));
   }
   if (!categories.length && !files.length) {
-    page.push(notice('Hier ist noch nichts.', isAdmin() ? 'Lade die ersten Dateien hoch und lege dabei eine Kategorie an, zum Beispiel „Dark“.' : 'Ein Admin kann hier Dateien hochladen.'));
+    page.push(notice('Hier ist noch nichts.', isAdmin() ? 'Lade über das Upload-Symbol oben die ersten Dateien hoch und lege dabei eine Kategorie an, zum Beispiel „Dark“.' : 'Ein Admin kann hier Dateien hochladen.'));
   }
-  page.push(adminActions(area, '', files));
   return page;
 }
 
@@ -375,9 +416,11 @@ function favoritesPage() {
   const missing = wanted.filter((key) => !index.has(key));
 
   const page = [
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Eigene Kategorien' },
-      chip(null, 'Alle'), ...settings.scenes.map((name) => chip(name, name)),
-      h('button', { class: 'pick add', type: 'button', onclick: () => sceneSheet(null) }, '+ Kategorie')),
+    bar(h('div', { class: 'chips', role: 'group', 'aria-label': 'Eigene Kategorien' },
+      chip(null, 'Alle'), ...settings.scenes.map((name) => chip(name, name))),
+    iconButton('plus', 'Neue Kategorie', () => sceneSheet(null)),
+    editing && scene !== null ? iconButton('folder', `Kategorie ${scene} bearbeiten`, () => sceneSheet(scene)) : null,
+    iconButton(editing ? 'check' : 'edit', editing ? 'Fertig' : 'Favoriten bearbeiten', () => { editing = !editing; render(); }, { kind: editing ? 'on' : '' })),
   ];
   const groups = [];
   for (const area of Object.keys(AREAS)) {
@@ -395,15 +438,13 @@ function favoritesPage() {
     page.push(h('p', { class: 'muted' }, `${count(missing.length, ['Favorit fehlt', 'Favoriten fehlen'])} auf dem Server (umbenannt, verschoben oder gelöscht).`));
   }
   if (editing) page.push(h('p', { class: 'muted' }, 'Tippe auf eine Datei, um sie zuzuordnen oder zu entfernen.'));
-  page.push(h('div', { class: 'actions' },
-    h('button', { class: 'btn', type: 'button', 'aria-pressed': String(editing), onclick: () => { editing = !editing; render(); } },
-      editing ? 'Fertig' : 'Favoriten bearbeiten'),
-    editing && scene !== null ? h('button', { class: 'btn', type: 'button', onclick: () => sceneSheet(scene) }, `„${scene}“ bearbeiten`) : null,
-    editing && missing.length ? h('button', { class: 'btn', type: 'button', onclick: () => {
+  if (editing && missing.length) {
+    page.push(h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => {
       const undo = snapshot();
       missing.forEach((key) => delete settings.favorites[key]);
       save(); render(); toast('Fehlende Favoriten entfernt.', 'Rückgängig', undo);
-    } }, 'Fehlende entfernen') : null));
+    } }, 'Fehlende entfernen')));
+  }
   return page;
 }
 
@@ -470,8 +511,10 @@ function markSet(button) {
   const on = setRuns(setFiles(setById(button.dataset.set)));
   button.setAttribute('aria-pressed', String(on));
   button.querySelector('.icon').replaceWith(icon(ICONS[on ? 'stop' : 'play']));
-  const label = button.querySelector('.label');
-  if (label) label.textContent = on ? 'Szene stoppen' : 'Szene starten';
+  if (button.classList.contains('launch')) {
+    button.setAttribute('aria-label', on ? 'Szene stoppen' : 'Szene starten');
+    button.title = on ? 'Szene stoppen' : 'Szene starten';
+  }
 }
 
 function setsTitle(category) {
@@ -487,34 +530,36 @@ function setsPage(category) {
   return category === null ? setsOverview() : setPage(setById(category));
 }
 
-function newSetButtons(adventure) {
+function setTools(adventure) {
   const begin = (items) => {
     draft = { id: 0, adventure: adventure ?? '', scene: '', items };
     draft.before = draftState();
     location.hash = '#/sets/new';
   };
-  return h('div', { class: 'actions' },
-    h('button', { class: 'btn', type: 'button', onclick: () => begin([]) }, 'Neues Soundset'),
-    h('button', { class: 'btn', type: 'button', onclick: () => {
+  return [
+    iconButton('plus', 'Neues Soundset', () => begin([])),
+    iconButton('keep', 'Laufendes als Soundset', () => {
       const items = engine.running().map(({ file }) => file.id);
-      if (items.length) begin(items); else toast('Gerade läuft nichts, das sich speichern lässt.');
-    } }, 'Laufendes als Soundset'),
-    adventure ? h('button', { class: 'btn', type: 'button', onclick: () => adventureSheet(adventure) }, 'Abenteuer umbenennen') : null);
+      if (items.length) begin(items); else toast('Gerade läuft nichts, das sich als Soundset speichern lässt.');
+    }),
+    adventure ? iconButton('edit', 'Abenteuer umbenennen', () => adventureSheet(adventure)) : null,
+  ];
 }
 
 function setsOverview() {
   const all = adventures();
   if (!all.length) {
-    return [notice('Noch keine Soundsets.', 'Stelle für jede Szene deines Abenteuers Musik, Atmosphäre, Ambient und Sounds zusammen. Im Spiel startest du die Szene dann mit einem Tipp.'), newSetButtons(null)];
+    return [bar(null, ...setTools(null)), notice('Noch keine Soundsets.', 'Tippe oben auf das Plus. Stelle für jede Szene deines Abenteuers Musik, Atmosphäre, Ambient und Sounds zusammen. Im Spiel startest du die Szene dann mit einem Tipp.')];
   }
   const chosen = all.includes(settings.adventure) ? settings.adventure : null;
   const chip = (name, text) => h('button', {
     class: 'pick', type: 'button', 'aria-pressed': String(chosen === name), onclick: () => { settings.adventure = name; save(); render(); },
   }, text);
   return [
-    all.length > 1 ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Abenteuer' }, chip(null, 'Alle'), ...all.map((name) => chip(name, name))) : null,
+    bar(all.length > 1 ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Abenteuer' }, chip(null, 'Alle'), ...all.map((name) => chip(name, name))) : h('h2', {}, all[0]),
+      ...setTools(chosen ?? (all.length === 1 ? all[0] : null))),
     ...all.filter((name) => chosen === null || name === chosen).flatMap((name) => [
-      h('h2', {}, name),
+      all.length > 1 ? h('h2', {}, name) : null,
       h('ul', { class: 'list' }, ...scenesOf(name).map((set) => {
         const files = setFiles(set);
         return h('li', { class: 'item', 'data-area': 'sets' },
@@ -527,7 +572,6 @@ function setsOverview() {
           }, icon(ICONS.play)) : null);
       })),
     ]),
-    newSetButtons(chosen ?? (all.length === 1 ? all[0] : null)),
   ];
 }
 
@@ -543,19 +587,18 @@ function setPage(set) {
   const siblings = scenesOf(set.adventure);
   preload(files.sounds);
   return [
-    h('p', { class: 'muted adventure' }, set.adventure),
-    siblings.length > 1 ? h('nav', { class: 'chips', 'aria-label': 'Szenen' }, ...siblings.map(({ id, scene }) => h('a', {
-      class: 'pick', href: `#/sets/${id}`, 'aria-current': id === set.id ? 'page' : null,
-    }, scene))) : null,
-    startable(files) ? h('button', { class: 'btn launch', type: 'button', 'data-set': set.id, onclick: () => toggleSet(set) },
-      icon(ICONS.play), h('span', { class: 'label' }, 'Szene starten')) : null,
-    board(files),
-    missing ? h('p', { class: 'muted' }, `${count(missing, ['Datei fehlt', 'Dateien fehlen'])} auf dem Server (umbenannt, verschoben oder gelöscht).`) : null,
-    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => {
+    bar(h('div', { class: 'scene' }, startable(files) ? h('button', { class: 'launch', type: 'button', 'data-set': set.id, onclick: () => toggleSet(set) }, icon(ICONS.play)) : null,
+      h('span', { class: 'muted' }, set.adventure)),
+    iconButton('edit', 'Soundset bearbeiten', () => {
       draft = { ...set, items: [...set.items] };
       draft.before = draftState();
       location.hash = '#/sets/edit';
-    } }, 'Soundset bearbeiten')),
+    })),
+    siblings.length > 1 ? h('nav', { class: 'chips', 'aria-label': 'Szenen' }, ...siblings.map(({ id, scene }) => h('a', {
+      class: 'pick', href: `#/sets/${id}`, 'aria-current': id === set.id ? 'page' : null,
+    }, scene))) : null,
+    board(files),
+    missing ? h('p', { class: 'muted' }, `${count(missing, ['Datei fehlt', 'Dateien fehlen'])} auf dem Server (umbenannt, verschoben oder gelöscht).`) : null,
   ];
 }
 
@@ -583,10 +626,14 @@ function setEditor(category) {
   const showTabs = () => Object.keys(AREAS).forEach((area, i) => {
     const number = draft.items.filter((id) => index.get(id)?.area === area).length;
     tabs[i].setAttribute('aria-pressed', String(picker.area === area));
-    tabs[i].replaceChildren(AREAS[area].label, ...(number ? [h('small', {}, ` ${number}`)] : []));
+    tabs[i].setAttribute('aria-label', `${AREAS[area].label}, ${number} ausgewählt`);
+    tabs[i].replaceChildren(icon(ICONS[area]), ...(number ? [h('small', {}, String(number))] : []));
   });
+  const heading = h('h3', { class: 'area' });
   const showFiles = () => {
     const { area } = picker;
+    heading.dataset.area = area;
+    heading.textContent = AREAS[area].label;
     const matches = fileMatcher(picker.text);
     const groups = [{ name: '', files: library[area].files }, ...library[area].categories]
       .map(({ name, files }) => ({ name, files: files.filter((file) => matches(file, name)) })).filter(({ files }) => files.length);
@@ -609,22 +656,22 @@ function setEditor(category) {
 
   const missing = draft.items.filter((id) => !index.has(id));
   return [
+    bar(h('span', { class: 'muted' }, 'Speichern oben rechts'),
+      draft.id ? iconButton('trash', 'Soundset löschen', deleteSetSheet, { kind: 'danger' }) : null,
+      iconButton('close', 'Abbrechen, ohne zu speichern', () => {
+        const { id } = draft;
+        draft = null;
+        location.hash = id ? `#/sets/${id}` : '#/sets';
+      })),
     h('div', { class: 'stack' },
       h('label', {}, 'Abenteuer', adventure),
       known.length ? h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Vorhandene Abenteuer' }, ...chips) : null,
       h('label', {}, 'Szene', scene)),
     h('h2', {}, 'Dateien auswählen'),
     h('div', { class: 'segmented areas', role: 'group', 'aria-label': 'Bereich' }, ...tabs),
-    filter, list,
+    heading, filter, list,
     missing.length ? h('p', { class: 'muted' }, `${count(missing.length, ['ausgewählte Datei fehlt', 'ausgewählte Dateien fehlen'])} auf dem Server. `,
       h('button', { class: 'btn', type: 'button', onclick: () => { draft.items = draft.items.filter((id) => index.has(id)); render(); } }, 'Aus der Auswahl nehmen')) : null,
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => {
-        const { id } = draft;
-        draft = null;
-        location.hash = id ? `#/sets/${id}` : '#/sets';
-      } }, 'Abbrechen'),
-      draft.id ? h('button', { class: 'btn danger', type: 'button', onclick: deleteSetSheet }, 'Soundset löschen') : null),
   ];
 }
 
@@ -672,10 +719,13 @@ function adventureSheet(from) {
   })], null, 'Abbrechen');
 }
 
-function openSheet(title, content, onclose, closeLabel = 'Fertig') {
+function openSheet(title, content, onclose, closeLabel = 'Fertig') { // closeLabel: was das Kreuz bzw. der Haken bedeutet
   const sheet = $('sheet');
-  sheet.replaceChildren(h('h2', { id: 'sheet-title' }, title), ...content.filter(Boolean),
-    h('button', { class: closeLabel === 'Fertig' ? 'btn primary' : 'btn', type: 'button', onclick: () => sheet.close() }, closeLabel));
+  sheet.replaceChildren(
+    h('div', { class: 'bar' }, h('h2', { id: 'sheet-title' }, title),
+      iconButton(closeLabel === 'Fertig' ? 'check' : 'close', closeLabel, () => sheet.close(), { kind: closeLabel === 'Fertig' ? 'on' : '' })),
+    ...content.filter(Boolean),
+  );
   sheet.onclose = () => {
     if (!sheet.open) sheet.replaceChildren(); // keine Passwoerter im Hintergrund stehen lassen
     onclose?.();
@@ -685,7 +735,7 @@ function openSheet(title, content, onclose, closeLabel = 'Fertig') {
 }
 
 /** Eingabezeile fuer Kategorienamen; meldet leere und doppelte Namen direkt am Feld. */
-function nameForm(value, label, onsubmit) {
+function nameForm(value, label, onsubmit) { // Plus zum Anlegen, Haken zum Umbenennen
   const input = h('input', { type: 'text', maxlength: 40, value, placeholder: 'z. B. Taverne', 'aria-label': 'Name der Kategorie', autocomplete: 'off' });
   input.addEventListener('input', () => input.setCustomValidity(''));
   return h('form', { class: 'name', onsubmit: (event) => {
@@ -698,7 +748,7 @@ function nameForm(value, label, onsubmit) {
       return;
     }
     onsubmit(name);
-  } }, input, h('button', { class: 'btn', type: 'submit' }, label));
+  } }, input, iconButton(value ? 'check' : 'plus', label, null, { type: 'submit' }));
 }
 
 function favoriteSheet(file, onclose) {
@@ -828,20 +878,22 @@ function searchPage() {
 
 // --- Dateien verwalten (nur Admin; der Server prueft das noch einmal) ---
 
-function adminActions(area, category, files) {
-  if (!isAdmin()) return null;
+function adminTools(area, category, files) {
+  if (!isAdmin()) return [];
   if (!managing) {
-    return h('div', { class: 'actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => uploadSheet(area, category) }, 'Dateien hochladen'),
-      files.length ? h('button', { class: 'btn', type: 'button', onclick: () => { managing = new Set(); render(); } }, 'Dateien verwalten') : null);
+    return [
+      iconButton('upload', 'Dateien hochladen', () => uploadSheet(area, category)),
+      files.length ? iconButton('select', 'Dateien verwalten', () => { managing = new Set(); render(); }) : null,
+    ];
   }
   const all = managing.size === files.length;
-  const none = managing.size === 0;
-  return h('div', { class: 'actions' },
-    h('button', { class: 'btn primary', type: 'button', disabled: none, onclick: () => tagSheet([...managing]) }, 'Schlagworte'),
-    h('button', { class: 'btn danger', type: 'button', disabled: none, onclick: () => deleteSheet([...managing]) }, `Löschen (${managing.size})`),
-    h('button', { class: 'btn', type: 'button', onclick: () => { managing = all ? new Set() : new Set(files.map(fileKey)); redrawKeepingScroll(); } }, all ? 'Keine auswählen' : 'Alle auswählen'),
-    h('button', { class: 'btn', type: 'button', onclick: () => { managing = null; render(); } }, 'Fertig'));
+  const number = managing.size;
+  return [
+    iconButton('all', all ? 'Keine auswählen' : 'Alle auswählen', () => { managing = all ? new Set() : new Set(files.map(fileKey)); redrawKeepingScroll(); }),
+    iconButton('tag', 'Schlagworte', () => tagSheet([...managing]), { disabled: !number }),
+    iconButton('trash', `Löschen (${number})`, () => deleteSheet([...managing]), { disabled: !number, number, kind: 'danger' }),
+    iconButton('check', 'Fertig', () => { managing = null; render(); }, { kind: 'on' }),
+  ];
 }
 
 function redrawKeepingScroll() {
@@ -880,7 +932,7 @@ function tagSheet(ids) {
       return h('button', { class: 'pick', type: 'button', 'aria-pressed': String(on), onclick: () => change(tag, !on) }, tag);
     })) : null,
     h('form', { class: 'name', onsubmit: (event) => { event.preventDefault(); if (input.value.trim()) change(input.value.trim(), true); } },
-      input, h('button', { class: 'btn', type: 'submit' }, 'Hinzufügen')),
+      input, iconButton('plus', 'Hinzufügen', null, { type: 'submit' })),
     message,
   ]);
 }
@@ -1079,9 +1131,9 @@ function usersPage() {
       icon(ICONS.chevron)))));
   api('users').then(show).catch((error) => list.replaceChildren(notice('Die Liste konnte nicht geladen werden.', error.message)));
   return [
+    bar(null, iconButton('plus', 'Benutzer anlegen', () => userSheet(null, show))),
     h('p', { class: 'muted' }, 'Benutzer können alles abspielen und eigene Favoriten anlegen. Admins können zusätzlich Dateien, Schlagworte und Benutzer verwalten.'),
     list,
-    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => userSheet(null, show) }, 'Benutzer anlegen')),
   ];
 }
 
@@ -1120,20 +1172,21 @@ function userSheet(user, show) {
 
 // --- Einstellungen ---
 
-function segmented(label, key, options, onchange, target = settings) {
-  const buttons = options.map(([value, text]) => h('button', {
-    type: 'button', 'aria-pressed': String(target[key] === value),
+function segmented(label, key, options, onchange, { target = settings, compact = false } = {}) {
+  const buttons = options.map(([value, text, image]) => h('button', {
+    type: 'button', title: text, 'aria-label': text, 'aria-pressed': String(target[key] === value),
     onclick: () => {
       target[key] = value;
       save();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(options[i][0] === value)));
       onchange?.();
     },
-  }, text));
-  return h('div', { class: 'segmented', role: 'group', 'aria-label': label }, ...buttons);
+  }, icon(ICONS[image]), compact ? null : h('span', {}, text)));
+  return h('div', { class: compact ? 'segmented compact' : 'segmented', role: 'group', 'aria-label': label }, ...buttons);
 }
 
-const modeSwitch = (onchange) => segmented('Titelwechsel', 'mode', [['fade', 'Überblenden'], ['cut', 'Sofort wechseln']], onchange);
+const MODES = [['fade', 'Überblenden', 'fade'], ['cut', 'Sofort wechseln', 'cut']];
+const modeSwitch = (onchange, compact) => segmented('Titelwechsel', 'mode', MODES, onchange, { compact });
 
 function slider(label, { value, min = 0, max = 1, step = 0.01, format, oninput, area }) {
   const output = h('output', {}, format(value));
@@ -1151,10 +1204,29 @@ function slider(label, { value, min = 0, max = 1, step = 0.01, format, oninput, 
 }
 
 const AFTER = {
-  music: [['shuffle', 'Continuous Play'], ['repeat', 'Wiederholen'], ['once', 'Einmal']],
-  atmosphere: [['repeat', 'Wiederholen'], ['next', 'Nächster Titel']],
+  music: [['shuffle', 'Continuous Play', 'shuffle'], ['repeat', 'Wiederholen', 'repeatOne'], ['once', 'Einmal', 'once']],
+  atmosphere: [['repeat', 'Wiederholen', 'repeatOne'], ['next', 'Nächster Titel', 'next']],
 };
-const afterSwitch = (area) => segmented(`Wenn ein Titel endet: ${AREAS[area].label}`, area, AFTER[area], null, settings.afterTrack);
+const afterSwitch = (area, onchange, compact) => segmented(`Wenn ein Titel endet: ${AREAS[area].label}`, area, AFTER[area], onchange, { target: settings.afterTrack, compact });
+
+/** Schalter als Icons, dazu in Worten, was gerade eingestellt ist. */
+function modeBar(area) {
+  const state = h('small', { role: 'status' });
+  const nameOf = (options, value) => options.find(([key]) => key === value)?.[1];
+  const show = () => { state.textContent = `${nameOf(AFTER[area], settings.afterTrack[area])}, ${nameOf(MODES, settings.mode)}`; };
+  show();
+  return h('div', { class: 'modes' }, afterSwitch(area, show, true), modeSwitch(show, true), state);
+}
+
+/** Erklaert die Icons in den Einstellungen. */
+const LEGEND = [
+  ['shuffle', 'Continuous Play: zufällig weiter'], ['repeatOne', 'Titel wiederholen'], ['once', 'Nach dem Titel aufhören'], ['next', 'Nächster Titel der Kategorie'],
+  ['fade', 'Titel überblenden'], ['cut', 'Titel sofort wechseln'], ['loop', 'Ambient oder Sound in Schleife'], ['favorites', 'Favorit'],
+  ['plus', 'Neu anlegen'], ['keep', 'Laufendes als Soundset speichern'], ['edit', 'Bearbeiten'], ['folder', 'Favoriten-Kategorie bearbeiten'], ['check', 'Fertig'],
+];
+const ADMIN_LEGEND = [['upload', 'Dateien hochladen'], ['select', 'Dateien verwalten'], ['all', 'Alle auswählen'], ['tag', 'Schlagworte'], ['trash', 'Löschen']];
+const legend = () => h('details', { class: 'card legend' }, h('summary', {}, 'Was bedeuten die Symbole?'),
+  h('ul', {}, ...[...LEGEND, ...(isAdmin() ? ADMIN_LEGEND : [])].map(([name, text]) => h('li', {}, icon(ICONS[name]), text))));
 
 const percent = (value) => `${Math.round(value * 100)} %`;
 
@@ -1184,6 +1256,8 @@ function settingsPage() {
       h('h2', {}, `Wenn ein Titel endet: ${AREAS[area].label}`),
       h('div', { class: 'card' }, afterSwitch(area)),
     ]),
+    h('h2', {}, 'Hilfe'),
+    legend(),
     h('h2', {}, 'Gerät und Dateien'),
     h('div', { class: 'card' },
       h('label', { class: 'check' }, h('span', {}, 'Bildschirm anlassen, solange etwas läuft'), awake),
@@ -1323,6 +1397,11 @@ async function keepAwake() {
 
 engine.addEventListener('change', refresh);
 engine.addEventListener('failed', ({ detail }) => toast(`„${detail.title}“ lässt sich nicht abspielen. Prüfe Verbindung und Datei.`));
+$('volume').addEventListener('input', ({ target }) => {
+  engine.setVolume(target.dataset.area, Number(target.value));
+  target.setAttribute('aria-valuetext', percent(settings.volumes[target.dataset.area]));
+});
+$('volume').addEventListener('change', save);
 $('pause').addEventListener('click', () => engine.toggleMusicPause());
 $('now-stop').addEventListener('click', () => engine.stopTrack('music'));
 $('save').addEventListener('click', saveDraft);

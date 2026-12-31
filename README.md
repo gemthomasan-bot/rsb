@@ -48,7 +48,7 @@ die Einrichtung von vorn. Benutzer, Favoriten und Schlagworte sind dann weg, die
 
 ## Audiodateien ablegen
 
-Am einfachsten in der App über „Dateien hochladen“ (bis 300 MB je Datei). Große Mengen gehen auch per SFTP:
+Am einfachsten in der App über das Upload-Symbol oben im jeweiligen Bereich (bis 300 MB je Datei). Große Mengen gehen auch per SFTP:
 
 ```
 rsb_private/audio/
@@ -70,15 +70,17 @@ rsb_private/audio/
 
 - **Musik und Atmosphäre:** je ein Titel, beide laufen nebeneinander. Ein neuer Titel wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Atmosphäre wiederholt sich am Ende oder geht zum nächsten Titel.
 - **Continuous Play:** Nach einem Musiktitel folgt ein zufälliger anderer aus derselben Kategorie; keiner kommt doppelt, bevor alle dran waren. Aus Favoriten, Suche oder Soundset gestartet, wählt es unter den dort gezeigten Musiktiteln. Alternativen oben im Bereich Musik: „Wiederholen“ und „Einmal“.
+- **Symbole:** Die meisten Tasten sind Icons. Eine Erklärung steht unter „Einstellungen > Was bedeuten die Symbole?“.
 - **Musikzeile:** Solange Musik läuft, zeigt die Leiste in jedem Bereich Spielzeit und Restzeit und hat eine Taste für Pause.
 - **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
 - **Sounds:** beliebig viele verschiedene gleichzeitig, standardmäßig einmalig.
 - **Stoppen:** Ein zweiter Tipp auf etwas Laufendes blendet es in knapp einer Sekunde aus und stoppt es, in allen Bereichen.
 - **Schleife:** Taste neben jedem Ambient-Klang und Sound. Sie wirkt auch, während die Datei läuft, und bleibt je Datei gespeichert.
-- **Soundsets:** stellen für jede Szene eines Abenteuers Dateien aus allen Bereichen zusammen. „Szene starten“ spielt die jeweils zuerst ausgewählte Musik und Atmosphäre und alle Ambient-Klänge des Sets und löst ab, was vorher lief. Sounds startet man einzeln. Soundsets gehören zum Benutzerkonto.
+- **Soundsets:** stellen für jede Szene eines Abenteuers Dateien aus allen Bereichen zusammen. Der große Startknopf spielt die jeweils zuerst ausgewählte Musik und Atmosphäre und alle Ambient-Klänge des Sets und löst ab, was vorher lief. Sounds startet man einzeln. Soundsets gehören zum Benutzerkonto.
 - **Favoriten:** Der Stern neben jeder Datei legt sie auf die Favoritenseite, gemischt aus allen Bereichen. Eigene Kategorien (etwa „Taverne“) filtern dort mit einem Tipp. Eine Datei kann in mehreren Kategorien stehen. Favoriten gehören zum Benutzerkonto und erscheinen auf jedem Gerät. Wer auf zwei Geräten gleichzeitig ändert: Der jüngere Stand gewinnt.
 - **Laufendes:** Die Leiste unten (auf dem Tablet im Querformat die Spalte rechts) zeigt alles, was läuft, in der Farbe des Bereichs. Ein Tipp stoppt den Eintrag.
 - **Suche:** nach Titel, Schlagwort und Kategorie. `*` steht für beliebig viele Zeichen, `?` für genau eines.
+- **Regler im Kopf:** In Musik, Atmosphäre, Ambient und Sounds sitzt der Regler des Bereichs direkt neben dem Namen.
 - **Regler:** Gesamt, Musik, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
 
 ## Bekannte Grenzen

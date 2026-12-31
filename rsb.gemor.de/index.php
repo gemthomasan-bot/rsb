@@ -37,13 +37,16 @@ $v = rawurlencode(RSB_VERSION);
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <h1 data-title>RPG Soundboard</h1>
+  <input class="volume" type="range" min="0" max="1" step="0.01" data-volume hidden>
   <a class="icon-btn search" href="#/search" aria-label="Suchen">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
   </a>
   <a class="icon-btn mixer" href="#/settings" data-tab="settings" aria-label="Lautstärke und Einstellungen">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9M6 17v3M12 4v3M12 11v9M18 4v10M18 18v2"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="16" r="2"/></svg>
   </a>
-  <button class="btn primary save" type="button" data-save>Speichern</button>
+  <button class="tool on save" type="button" data-save title="Speichern" aria-label="Speichern">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg>
+  </button>
 </header>
 <main id="main" tabindex="-1" data-main></main>
 <section class="player empty" data-player aria-labelledby="player-title">
@@ -60,9 +63,8 @@ $v = rawurlencode(RSB_VERSION);
     </button>
   </div>
   <div class="running" data-running></div>
-  <button class="stop-all" data-stop-all>
+  <button class="stop-all" type="button" data-stop-all title="Alles aus" aria-label="Alles aus">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-    <span>Alles aus</span>
   </button>
 </section>
 <nav class="tabs" aria-label="Hauptbereiche">

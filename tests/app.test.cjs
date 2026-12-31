@@ -26,6 +26,7 @@ async function run(part) {
   page.on('console', (message) => { if (/Content Security/i.test(message.text())) errors.push(message.text()); });
   const step = async (name, check) => { await check(); console.log(`ok  [${part}] ${name}`); };
   const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
+  const tap = (name) => page.locator('main').getByRole('button', { name, exact: true }).click();
   const row = (title) => page.locator('main .row', { hasText: title });
   const go = async (area, category) => {
     await page.click(`[data-tab="${area}"]:visible`);
@@ -86,7 +87,7 @@ async function run(part) {
     });
 
     await step('Sofort wechseln: alter Titel ist gleich weg', async () => {
-      await page.click('text=Sofort wechseln');
+      await tap('Sofort wechseln');
       await page.evaluate(() => { window.old = window.engine.current.atmosphere; });
       await row('Verlies').click();
       await page.waitForFunction(() => window.old.stopping);
@@ -96,7 +97,7 @@ async function run(part) {
     });
 
     await step('Schnelles Umschalten hinterlaesst nur einen Titel', async () => {
-      await page.click('text=Überblenden');
+      await tap('Überblenden');
       await row('Düsterer Wald').click();
       await row('Verlies').click(); // laeuft evtl. noch als aktueller oder neuer Titel
       await row('Düsterer Wald').click();
@@ -171,6 +172,20 @@ async function run(part) {
       await row('Defekt').click();
       await page.locator('.toast.show', { hasText: 'Defekt' }).waitFor();
       assert.equal(await page.evaluate(() => window.engine.running().length), 3);
+    });
+
+    await step('Regler im Kopf stellt nur den eigenen Bereich', async () => {
+      await go('ambient', 'Natur');
+      const slide = page.getByLabel('Lautstärke Ambient');
+      const before = await level('atmosphere');
+      await slide.fill('0');
+      await page.waitForTimeout(300);
+      assert.ok(await level('ambient') < 0.001 && await level('atmosphere') > before / 3);
+      await go('sounds');
+      assert.equal(await page.getByLabel('Lautstärke Sounds').inputValue(), '0.9');
+      await go('ambient');
+      assert.equal(await slide.inputValue(), '0');
+      await slide.fill('0.7');
     });
 
     await step('Regler wirken getrennt und bleiben gespeichert', async () => {
@@ -318,12 +333,12 @@ async function run(part) {
       await star('Tiefes Verlies').click();
       await page.locator('.toast.show button', { hasText: 'Zuordnen' }).click();
       await sheet.getByLabel('Name der Kategorie').fill('Verlies');
-      await sheet.getByText('Anlegen').click();
+      await sheet.getByRole('button', { name: 'Anlegen' }).click();
       await sheet.locator('.pick[aria-pressed="true"]', { hasText: 'Verlies' }).waitFor();
       await page.waitForTimeout(300);
       assert.equal(await sheet.evaluate((el) => el.scrollLeft + el.scrollWidth - el.clientWidth), 0);
       await shot('8-zuordnen');
-      await sheet.getByText('Fertig').click();
+      await sheet.getByRole('button', { name: 'Fertig' }).click();
       await page.locator('main .chips a', { hasText: 'Happy' }).click(); // direkt zur Nachbarkategorie
       await star('Dorffest').click();
       await go('ambient', 'Natur');
@@ -367,18 +382,18 @@ async function run(part) {
     });
 
     await step('Entfernen, Kategorie umbenennen und loeschen, Rueckgaengig', async () => {
-      await page.click('text=Favoriten bearbeiten');
+      await tap('Favoriten bearbeiten');
       await row('Dorffest').click();
       await sheet.getByText('Aus Favoriten entfernen').click();
       await row('Dorffest').waitFor({ state: 'detached' });
       await page.click('.toast.show button');
       await row('Dorffest').waitFor();
       await chip('Verlies').click();
-      await page.click('main >> text=„Verlies“ bearbeiten');
+      await tap('Kategorie Verlies bearbeiten');
       await sheet.getByLabel('Name der Kategorie').fill('Kerker');
-      await sheet.getByText('Umbenennen').click();
+      await sheet.getByRole('button', { name: 'Umbenennen' }).click();
       assert.equal((await titles()).length, 3);
-      await page.click('text=„Kerker“ bearbeiten');
+      await tap('Kategorie Kerker bearbeiten');
       await sheet.getByText('Kategorie löschen').click();
       assert.equal(await chip('Kerker').count(), 0);
       assert.equal((await titles()).length, 6);
@@ -389,7 +404,7 @@ async function run(part) {
     await step('Tablet quer: Bereiche nebeneinander, Laufendes rechts', async () => {
       await page.setViewportSize({ width: 1180, height: 820 });
       await chip('Alle').click();
-      await page.click('main .actions >> text=Fertig');
+      await tap('Fertig');
       for (const title of ['Verlies', 'Regen', 'Wind']) await row(title).click();
       await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
       await page.waitForTimeout(300);
@@ -451,7 +466,7 @@ async function run(part) {
 
     await step('Mehrere Dateien mit Schlagworten in neue Kategorie hochladen', async () => {
       await go('sounds');
-      await page.click('text=Dateien hochladen');
+      await tap('Dateien hochladen');
       await sheet.getByLabel('Dateien (MP3').setInputFiles([
         { name: 'Türe knarrt.mp3', mimeType: 'audio/mpeg', buffer: fs.readFileSync(mp3) },
         { name: 'Glas.mp3', mimeType: 'audio/mpeg', buffer: Buffer.concat([fs.readFileSync(mp3), Buffer.alloc(3e6)]) }, // mehrere Teilstuecke
@@ -492,21 +507,21 @@ async function run(part) {
 
     await step('Schlagworte aendern', async () => {
       await go('sounds', 'Haus & Hof');
-      await page.click('text=Dateien verwalten');
+      await tap('Dateien verwalten');
       await row('Glas').click();
       await page.getByRole('button', { name: 'Schlagworte' }).click();
       await sheet.getByLabel('Neues Schlagwort').fill('Scherben');
-      await sheet.getByText('Hinzufügen').click();
+      await sheet.getByRole('button', { name: 'Hinzufügen' }).click();
       await sheet.locator('.pick[aria-pressed="true"]', { hasText: 'scherben' }).waitFor();
       await sheet.locator('.pick', { hasText: 'holz' }).click();
       await sheet.locator('.pick[aria-pressed="false"]', { hasText: 'holz' }).waitFor();
-      await sheet.getByText('Fertig').click();
+      await sheet.getByRole('button', { name: 'Fertig' }).click();
       assert.equal(await row('Glas').locator('small').textContent(), 'scherben, taverne');
       await shot('13-verwalten');
     });
 
     await step('Loeschen mit Rueckfrage und Rueckgaengig', async () => {
-      await page.click('text=Alle auswählen');
+      await tap('Alle auswählen');
       await page.getByRole('button', { name: 'Löschen (2)' }).click();
       await sheet.getByRole('button', { name: 'Löschen' }).click();
       await page.getByText('Diese Kategorie gibt es nicht mehr').waitFor();
@@ -518,7 +533,7 @@ async function run(part) {
     await step('Benutzer anlegen und loeschen', async () => {
       await go('settings');
       await page.click('text=Benutzer verwalten');
-      await page.click('text=Benutzer anlegen');
+      await tap('Benutzer anlegen');
       await sheet.getByLabel('Name').fill('Mitspieler');
       assert.match(await sheet.getByLabel('Startpasswort').inputValue(), /^[a-z0-9-]{19}$/);
       await sheet.getByRole('button', { name: 'Anlegen' }).click();
@@ -550,7 +565,7 @@ async function run(part) {
 
     await step('Soundset aus allen Bereichen zusammenstellen und speichern', async () => {
       await go('sets');
-      await page.click('text=Neues Soundset');
+      await tap('Neues Soundset');
       await page.getByLabel('Abenteuer', { exact: true }).fill('Fluch des Moores');
       await page.click('[data-save]');
       await page.locator('.toast.show', { hasText: 'Die Szene braucht' }).waitFor(); // Fehler verliert keine Eingabe
@@ -569,7 +584,7 @@ async function run(part) {
       await shot('15-soundset-bauen');
       await page.getByLabel('Wind anhören').click();
       await page.click('[data-save]');
-      await page.getByText('Szene starten').waitFor();
+      await page.getByRole('button', { name: 'Szene starten', exact: true }).waitFor();
       assert.deepEqual(await page.locator('main .row strong').allTextContents(), ['Laute', 'Dorffest', 'Tiefes Verlies', 'Regen', 'Wind', 'Explosion']);
       assert.deepEqual(await running(), []);
     });
@@ -592,20 +607,20 @@ async function run(part) {
       await row('Verlies').click();
       await page.waitForFunction(() => window.engine.current.atmosphere.file.title === 'Tiefes Verlies');
       await go('sets');
-      await page.click('text=Laufendes als Soundset');
+      await tap('Laufendes als Soundset');
       assert.equal(await page.getByLabel('Abenteuer', { exact: true }).inputValue(), 'Fluch des Moores');
       await page.getByLabel('Szene', { exact: true }).fill('ankunft im dorf');
       await page.click('[data-save]');
       await page.locator('.toast.show', { hasText: 'gibt es in diesem Abenteuer schon' }).waitFor();
       await page.getByLabel('Szene', { exact: true }).fill('Im Moor');
       await page.click('[data-save]');
-      await page.getByText('Szene stoppen').waitFor(); // genau diese Mischung laeuft ja
+      await page.getByRole('button', { name: 'Szene stoppen', exact: true }).waitFor(); // genau diese Mischung laeuft ja
     });
 
     await step('Szenenwechsel ueber die Nachbar-Szene loest die alte ab', async () => {
       await page.evaluate(() => { window.settings.fadeSeconds = 1; });
       await page.locator('main .chips a', { hasText: 'Ankunft' }).click();
-      await page.getByText('Szene starten').waitFor();
+      await page.getByRole('button', { name: 'Szene starten', exact: true }).waitFor();
       await page.click('.launch');
       // "Verlies" gehoert auch zur ersten Szene und laeuft deshalb weiter
       assert.deepEqual(await running(), ['Laute', 'Regen', 'Tiefes Verlies', 'Wind']);
@@ -619,18 +634,18 @@ async function run(part) {
     });
 
     await step('Bearbeiten, umbenennen, loeschen, Rueckgaengig', async () => {
-      await page.click('text=Abenteuer umbenennen');
+      await tap('Abenteuer umbenennen');
       await sheet.getByLabel('Name').fill('Moorhexe');
       await sheet.getByRole('button', { name: 'Umbenennen' }).click();
       await page.locator('main h2', { hasText: 'Moorhexe' }).waitFor();
       await row('Im Moor').click();
-      await page.click('text=Soundset bearbeiten');
+      await tap('Soundset bearbeiten');
       await pickFile('atmosphere', 'Verlies');
       await page.click('[data-save]');
-      await page.getByText('Soundset bearbeiten').waitFor();
+      await page.getByRole('button', { name: 'Soundset bearbeiten', exact: true }).waitFor();
       assert.deepEqual(await page.locator('main .row strong').allTextContents(), ['Regen']);
-      await page.click('text=Soundset bearbeiten');
-      await page.click('text=Soundset löschen');
+      await tap('Soundset bearbeiten');
+      await tap('Soundset löschen');
       await sheet.getByRole('button', { name: 'Löschen' }).click();
       await row('Im Moor').waitFor({ state: 'detached' });
       await page.click('.toast.show button');
@@ -778,9 +793,16 @@ async function run(part) {
           const { x, y, width: w, height: h } = document.querySelector('.brand img').getBoundingClientRect();
           return { x, y, onTop: document.elementFromPoint(x + w / 2, y + h / 2)?.closest('.brand') !== null };
         });
+        const volume = page.locator('[data-volume]');
+        assert.equal(await volume.isVisible(), ['music', 'atmosphere', 'ambient', 'sounds'].includes(area));
+        if (await volume.isVisible()) {
+          const [slide, name, lens] = await Promise.all(['[data-volume]', '[data-title]', '.search'].map((part) => page.locator(part).boundingBox()));
+          assert.ok(slide.width >= 56 && name.x + name.width <= slide.x && slide.x + slide.width <= lens.x, `Regler im Kopf, ${area} ${width}`);
+          assert.equal(await page.locator('[data-title]').evaluate((el) => el.scrollWidth <= el.clientWidth), true, `Name ganz lesbar, ${area} ${width}`);
+        }
         const corner = await page.locator('.version').boundingBox();
         assert.ok(corner.x < 40 && height - corner.y - corner.height < 12, `Version links unten, ${width}`);
-        assert.ok(logo.onTop && logo.x < 40 && logo.y < 40, `Logo links oben, ${width}`);
+        if (width >= 360 || !await volume.isVisible()) assert.ok(logo.onTop && logo.x < 40 && logo.y < 40, `Logo links oben, ${width}`);
         }
         await go('atmosphere', 'Dark');
         await row('Verlies').click();
