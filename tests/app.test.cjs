@@ -104,6 +104,30 @@ async function run(part) {
       assert.equal(await page.evaluate(() => window.engine.audible.atmosphere.size), 1);
       assert.equal(await page.evaluate(() => window.engine.current.atmosphere.file.title), 'Düsterer Wald #2');
     });
+
+    await step('Zweiter Tipp stoppt nur das Angetippte, alles andere laeuft weiter', async () => {
+      const all = [['music', 'Mittelalter', 'Laute'], ['atmosphere', 'Dark', 'Verlies'], ['ambient', 'Natur', 'Regen'], ['ambient', 'Natur', 'Wind'], ['sounds', 'Kampf', 'Explosion']];
+      const running = () => page.evaluate(() => window.engine.running().map(({ file }) => file.title));
+      await page.click('[data-stop-all]');
+      for (const [area, category, title] of all) {
+        await go(area, category);
+        if (title === 'Explosion') await page.getByLabel('Explosion in Schleife').click();
+        await row(title).click();
+      }
+      await page.waitForFunction(() => window.engine.running().length === 5);
+      let left = await running();
+      for (const [area, category, title] of all) {
+        await go(area, category);
+        await row(title).click();
+        await page.waitForTimeout(900);
+        left = left.filter((name) => !name.includes(title));
+        assert.deepEqual(await running(), left);
+        for (const other of ['music', 'atmosphere', 'ambient', 'sounds']) {
+          const expected = left.some((name) => all.some(([kind, , short]) => kind === other && name.includes(short)));
+          assert.equal(await level(other) > 0.001, expected, `${other} nach Tipp auf ${title}`);
+        }
+      }
+    });
   }
 
   if (part === 'mischung') {
@@ -127,9 +151,8 @@ async function run(part) {
     await step('Sounds ueberlagern sich', async () => {
       await go('sounds', 'Kampf');
       await row('Explosion').click();
-      await row('Explosion').click();
       await row('Schwerthieb').click();
-      await page.waitForFunction(() => window.engine.shots.size === 3);
+      await page.waitForFunction(() => window.engine.shots.size === 2);
       await shot('3-sounds');
       await page.waitForFunction(() => window.engine.shots.size === 0);
     });
@@ -202,15 +225,52 @@ async function run(part) {
       await playing(0);
     });
 
-    await step('Schleife im Lauf einschalten: nur die juengste Ueberlagerung wiederholt', async () => {
+    await step('Schleife im Lauf einschalten: Sound wiederholt', async () => {
       await loop('Explosion').click(); // war noch an; 2 s lang, das laesst Zeit zum Umschalten
       await row('Explosion').click();
-      await row('Explosion').click();
-      await page.waitForFunction(() => window.engine.shots.size === 2);
+      await page.waitForFunction(() => window.engine.shots.size === 1);
       await loop('Explosion').click();
       await page.waitForTimeout(3500);
       assert.equal(await page.evaluate(() => window.engine.shots.size), 1);
       await row('Explosion').click();
+      await playing(0);
+    });
+
+    await step('Zweiter Tipp blendet kurz aus und stoppt, in jedem Bereich', async () => {
+      // Pegel vor dem Tipp, waehrend der Blende (0,8 s) und danach
+      const fades = async (area, title) => {
+        await page.waitForTimeout(1100);
+        const before = await level(area);
+        await row(title).click();
+        const during = await level(area);
+        await page.waitForTimeout(900);
+        const after = await level(area);
+        assert.ok(before > 0.005 && during > before * 0.2 && after < 0.0001, `${area}: ${before} / ${during} / ${after}`);
+        await playing(0);
+      };
+      await setting({ mode: 'cut' }); // auch bei "Sofort wechseln" wird beim Stoppen ausgeblendet
+      for (const [area, category, title] of [['music', 'Mittelalter', 'Laute'], ['atmosphere', 'Dark', 'Verlies'], ['ambient', 'Natur', 'Wind']]) {
+        await go(area, category);
+        await row(title).click();
+        await playing(1);
+        await fades(area, title);
+      }
+      await setting({ mode: 'fade' });
+      await go('sounds', 'Kampf');
+      assert.equal(await loop('Explosion').getAttribute('aria-pressed'), 'true');
+      await loop('Explosion').click(); // einmalig, 2 s lang
+      await row('Explosion').click();
+      await playing(1);
+      await page.waitForTimeout(300);
+      const before = await level('sounds');
+      await row('Explosion').click();
+      const during = await level('sounds');
+      await playing(0);
+      await page.waitForTimeout(650);
+      const after = await level('sounds'); // von selbst waere er erst nach 2 s zu Ende
+      assert.ok(before > 0.005 && during > 0.001 && after < 0.0001, `sounds: ${before} / ${during} / ${after}`);
+      await row('Explosion').click(); // dritter Tipp startet wieder
+      await playing(1);
       await playing(0);
     });
 
@@ -380,6 +440,7 @@ async function run(part) {
       await page.getByLabel('Name').fill(login.name);
       await page.getByLabel('Passwort').fill('falsch');
       assert.equal(await page.locator('.tabs').isVisible(), false);
+      assert.match(await page.locator('.version').textContent(), /^v\d+\.\d+\.\d+$/);
       await shot('10-anmelden');
       await page.click('main button');
       await page.getByText('Name oder Passwort stimmt nicht').waitFor();
@@ -615,6 +676,8 @@ async function run(part) {
           const { x, y, width: w, height: h } = document.querySelector('.brand img').getBoundingClientRect();
           return { x, y, onTop: document.elementFromPoint(x + w / 2, y + h / 2)?.closest('.brand') !== null };
         });
+        const corner = await page.locator('.version').boundingBox();
+        assert.ok(corner.x < 40 && height - corner.y - corner.height < 12, `Version links unten, ${width}`);
         assert.ok(logo.onTop && logo.x < 40 && logo.y < 40, `Logo links oben, ${width}`);
         }
         await go('atmosphere', 'Dark');

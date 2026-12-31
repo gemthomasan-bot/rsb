@@ -4,7 +4,8 @@
 
 const DECLICK = 0.02;            // kuerzeste Blende, verhindert Knackser beim harten Schnitt
 const AMBIENT_LOOP_FADE = 2;     // Sekunden Ueberlappung, damit Ambient ohne Luecke wiederholt
-const AMBIENT_FADE = 1;          // weiches Ein-/Ausschalten von Ambient
+const AMBIENT_FADE = 1;          // weiches Einschalten von Ambient
+const STOP_FADE = 0.8;           // kurzes Ausblenden beim Stoppen per Tipp, in allen Bereichen gleich
 const STREAM_FROM_BYTES = 3e6;   // groessere Sounds werden gestreamt statt komplett dekodiert
 const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speicher (Bytes)
 
@@ -213,9 +214,7 @@ export class Engine extends EventTarget {
   /** Wirkt sofort: Ausschalten laesst den laufenden Durchgang noch zu Ende spielen. */
   setLoop(file, on) {
     this.settings.loops[fileKey(file)] = on;
-    const shots = [...this.shots].filter((shot) => shot.file.url === file.url);
-    // Bei mehreren Ueberlagerungen wiederholt nur die juengste, sonst schaukelt es sich auf.
-    shots.forEach((shot, i) => shot.setLoop(on && i === shots.length - 1));
+    for (const shot of this.shots) if (shot.file.url === file.url) shot.setLoop(on);
     this.changed();
   }
 
@@ -265,7 +264,7 @@ export class Engine extends EventTarget {
   }
 
   stopTrack(channel) {
-    this.fadeOut(channel, this.trackFade());
+    this.fadeOut(channel, STOP_FADE);
     this.current[channel] = null;
     this.changed();
   }
@@ -298,14 +297,14 @@ export class Engine extends EventTarget {
   }
 
   stopAmbient(url) {
-    this.ambient.get(url)?.stop(AMBIENT_FADE);
+    this.ambient.get(url)?.stop(STOP_FADE);
     this.ambient.delete(url);
     this.changed();
   }
 
   setLayerLevel(url, level) { this.ambient.get(url)?.setLevel(level); }
 
-  // --- Sounds: ueberlagern sich; mit Schleife laeuft jeder Sound nur einmal gleichzeitig ---
+  // --- Sounds: verschiedene laufen gleichzeitig; ein zweiter Tipp auf denselben blendet ihn aus ---
 
   loadSound(file) {
     let entry = this.buffers.get(file.url);
@@ -342,7 +341,7 @@ export class Engine extends EventTarget {
 
   async playSound(file) {
     this.unlock();
-    if (this.loops('sounds', file) && this.isPlaying(file)) { this.stopSounds(file.url); return; }
+    if (this.isPlaying(file)) { this.stopSounds(file.url); return; }
     const epoch = this.soundEpoch;
     if (file.size > STREAM_FROM_BYTES) { this.streamSound(file); return; }
     let buffer;
@@ -354,7 +353,7 @@ export class Engine extends EventTarget {
     }
     if (epoch !== this.soundEpoch) return; // inzwischen wurde gestoppt
     const loop = this.loops('sounds', file);
-    if (loop && this.isPlaying(file)) return; // doppelt getippt, waehrend geladen wurde
+    if (this.isPlaying(file)) return; // doppelt getippt, waehrend geladen wurde
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = loop;
@@ -364,9 +363,9 @@ export class Engine extends EventTarget {
       file,
       setLoop: (on) => { source.loop = on; },
       resume: () => {},
-      stop: () => {
-        fader.fade(false, 0.05);
-        source.stop(this.ctx.currentTime + 0.1);
+      stop: (seconds) => {
+        fader.fade(false, seconds);
+        source.stop(this.ctx.currentTime + seconds + 0.05);
       },
     };
     source.onended = () => {
@@ -391,7 +390,7 @@ export class Engine extends EventTarget {
       file,
       setLoop: (on) => { loop = on; },
       resume: () => deck.resume(),
-      stop: () => deck.stop(0.05),
+      stop: (seconds) => deck.stop(seconds),
     };
     this.shots.add(shot);
     this.changed();
@@ -405,11 +404,11 @@ export class Engine extends EventTarget {
     }
   }
 
-  stopSounds(url) {
+  stopSounds(url, seconds = STOP_FADE) {
     if (!url) this.soundEpoch += 1;
     for (const shot of [...this.shots]) {
       if (url && shot.file.url !== url) continue;
-      shot.stop();
+      shot.stop(seconds);
       this.shots.delete(shot);
     }
     this.changed();
@@ -423,7 +422,7 @@ export class Engine extends EventTarget {
     }
     for (const deck of this.ambient.values()) deck.stop(0.15);
     this.ambient.clear();
-    this.stopSounds();
+    this.stopSounds(null, 0.15);
   }
 
   /** Was laeuft: [{ area, file, stop }], gleiche Sounds zusammengefasst. */

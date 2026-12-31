@@ -595,9 +595,7 @@ function setEditor(category) {
             showTabs();
           } }),
           h('span', { class: 'text' }, h('strong', {}, file.title), file.tags.length ? h('small', {}, file.tags.join(', ')) : null)),
-        h('button', { class: 'side listen', type: 'button', 'data-listen': file.id, 'data-area': area, 'aria-label': `${file.title} anhören oder stoppen`, onclick: () => {
-          if (area === 'sounds' && engine.isPlaying(file)) engine.stopSounds(file.url); else press(area, file, [file]);
-        } }, icon(ICONS.play))))),
+        h('button', { class: 'side listen', type: 'button', 'data-listen': file.id, 'data-area': area, 'aria-label': `${file.title} anhören oder stoppen`, onclick: () => press(area, file, [file]) }, icon(ICONS.play))))),
     ]) : [h('p', { class: 'muted' }, picker.text ? 'Nichts gefunden.' : 'In diesem Bereich gibt es noch keine Dateien.')]));
     refresh();
   };
@@ -1226,12 +1224,10 @@ function refresh() {
   for (const row of main.querySelectorAll('[data-id]')) {
     const { area: kind, id } = row.dataset;
     const on = ids.has(id);
-    // Sounds ohne Schleife starten bei jedem Tipp neu, alles andere schaltet um.
-    const toggles = !editing && (kind !== 'sounds' || engine.loops(kind, { id }));
     row.classList.toggle('on', on);
-    if (toggles) row.setAttribute('aria-pressed', String(on));
+    if (!editing) row.setAttribute('aria-pressed', String(on));
     else row.removeAttribute('aria-pressed');
-    const wanted = on && toggles ? 'stop' : kind;
+    const wanted = on && !editing ? 'stop' : kind;
     if ((row.dataset.icon ?? kind) !== wanted) {
       row.dataset.icon = wanted;
       row.querySelector('.icon').replaceWith(icon(ICONS[wanted]));

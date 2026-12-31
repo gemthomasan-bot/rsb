@@ -70,6 +70,7 @@ $v = rawurlencode(RSB_VERSION);
   <a class="wide-only" href="#/settings" data-tab="settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9M6 17v3M12 4v3M12 11v9M18 4v10M18 18v2"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen</a>
 </nav>
+<small class="version" aria-label="Version <?= htmlspecialchars(RSB_VERSION) ?>">v<?= htmlspecialchars(RSB_VERSION) ?></small>
 <div class="toast" data-toast><span role="status" aria-live="polite"></span><button type="button" hidden></button></div>
 <dialog class="sheet" data-sheet aria-labelledby="sheet-title"></dialog>
 <noscript>Das Soundboard braucht JavaScript.</noscript>

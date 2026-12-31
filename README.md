@@ -70,7 +70,8 @@ rsb_private/audio/
 
 - **Musik und Atmosphäre:** je ein Titel, beide laufen nebeneinander. Ein neuer Titel wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende folgt bei Musik der nächste Titel der Kategorie, Atmosphäre wiederholt sich; beides ist einstellbar.
 - **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
-- **Sounds:** beliebig viele gleichzeitig, standardmäßig einmalig. Ohne Schleife startet jeder Tipp den Sound zusätzlich, mit Schleife schaltet er ein und aus.
+- **Sounds:** beliebig viele verschiedene gleichzeitig, standardmäßig einmalig.
+- **Stoppen:** Ein zweiter Tipp auf etwas Laufendes blendet es in knapp einer Sekunde aus und stoppt es, in allen Bereichen.
 - **Schleife:** Taste neben jedem Ambient-Klang und Sound. Sie wirkt auch, während die Datei läuft, und bleibt je Datei gespeichert.
 - **Soundsets:** stellen für jede Szene eines Abenteuers Dateien aus allen Bereichen zusammen. „Szene starten“ spielt die jeweils zuerst ausgewählte Musik und Atmosphäre und alle Ambient-Klänge des Sets und löst ab, was vorher lief. Sounds startet man einzeln. Soundsets gehören zum Benutzerkonto.
 - **Favoriten:** Der Stern neben jeder Datei legt sie auf die Favoritenseite, gemischt aus allen Bereichen. Eigene Kategorien (etwa „Taverne“) filtern dort mit einem Tipp. Eine Datei kann in mehreren Kategorien stehen. Favoriten gehören zum Benutzerkonto und erscheinen auf jedem Gerät. Wer auf zwei Geräten gleichzeitig ändert: Der jüngere Stand gewinnt.
