@@ -8,7 +8,7 @@ const SHELL = [
   `assets/app.js?v=${VERSION}`,
   'assets/engine.js',
   'manifest.webmanifest',
-  'assets/icons/icon.svg',
+  `assets/icons/icon.svg?v=${VERSION}`,
 ];
 
 self.addEventListener('install', (event) => {

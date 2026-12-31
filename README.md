@@ -54,6 +54,8 @@ rsb.gemor.de/audio/
 - **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
 - **Sounds:** beliebig viele gleichzeitig, standardmäßig einmalig. Ohne Schleife startet jeder Tipp den Sound zusätzlich, mit Schleife schaltet er ein und aus.
 - **Schleife:** Taste neben jedem Ambient-Klang und Sound. Sie wirkt auch, während die Datei läuft, und bleibt je Datei gespeichert.
+- **Favoriten:** Der Stern neben jeder Datei legt sie auf die Favoritenseite, gemischt aus allen Bereichen. Eigene Kategorien (etwa „Taverne“) filtern dort mit einem Tipp. Eine Datei kann in mehreren Kategorien stehen. Favoriten werden je Gerät gespeichert.
+- **Laufendes:** Die Leiste unten (auf dem Tablet im Querformat die Spalte rechts) zeigt alles, was läuft, in der Farbe des Bereichs. Ein Tipp stoppt den Eintrag.
 - **Regler:** Gesamt, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
 
 ## Bekannte Grenzen

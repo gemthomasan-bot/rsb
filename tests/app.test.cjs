@@ -1,6 +1,6 @@
 // Browsertest. Vorher: Demo-Klaenge erzeugen und "php -S 127.0.0.1:8099 -t rsb.gemor.de" starten.
 // Aufruf: node tests/app.test.cjs   (braucht Playwright mit Chromium)
-// Die vier Teile sind unabhaengig und laufen parallel; einzeln: node tests/app.test.cjs musik
+// Die Teile sind unabhaengig und laufen parallel; einzeln: node tests/app.test.cjs musik
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,7 +21,12 @@ async function run(part) {
   const row = (title) => page.locator('main .row', { hasText: title });
   const go = async (area, category) => {
     await page.click(`[data-tab="${area}"]`);
-    if (category) await row(category).click();
+    await page.locator(`main[data-area="${area}"]`).waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-back]').hidden);
+    if (category) {
+      await row(category).click();
+      await page.waitForFunction((name) => document.querySelector('[data-title]').textContent === name, category);
+    }
   };
 
   await page.goto(BASE);
@@ -232,6 +237,118 @@ async function run(part) {
     });
   }
 
+  if (part === 'favoriten') {
+    const star = (title) => page.getByLabel(`${title} zu Favoriten`);
+    const sheet = page.locator('[data-sheet]');
+    const titles = () => page.locator('main .row strong').allTextContents();
+    const chip = (name) => page.locator('main .pick', { hasText: name });
+
+    await step('Stern legt Dateien aus allen Bereichen in die Favoriten', async () => {
+      await go('atmosphere', 'Dark');
+      await star('Tiefes Verlies').click();
+      await page.locator('.toast.show button', { hasText: 'Zuordnen' }).click();
+      await sheet.getByLabel('Name der Kategorie').fill('Verlies');
+      await sheet.getByText('Anlegen').click();
+      await sheet.locator('.pick[aria-pressed="true"]', { hasText: 'Verlies' }).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await sheet.evaluate((el) => el.scrollLeft + el.scrollWidth - el.clientWidth), 0);
+      await shot('8-zuordnen');
+      await sheet.getByText('Fertig').click();
+      await page.locator('main .chips a', { hasText: 'Happy' }).click(); // direkt zur Nachbarkategorie
+      await star('Dorffest').click();
+      await go('ambient', 'Natur');
+      await star('Wind').click();
+      await star('Regen').click();
+      await go('favorites');
+      assert.deepEqual(await titles(), ['Dorffest', 'Tiefes Verlies', 'Regen', 'Wind']);
+    });
+
+    await step('Neue Favoriten landen in der gewaehlten Kategorie, Filter wirkt', async () => {
+      await chip('Verlies').click();
+      assert.deepEqual(await titles(), ['Tiefes Verlies']);
+      await go('sounds', 'Kampf');
+      await star('Explosion').click();
+      await star('Schwerthieb').click();
+      await go('favorites');
+      assert.deepEqual(await titles(), ['Tiefes Verlies', 'Explosion', 'Schwerthieb']);
+    });
+
+    await step('Bereiche haben verschiedene Farben', async () => {
+      await chip('Alle').click();
+      const colors = await page.locator('main h2.area').evaluateAll((all) => all.map((el) => getComputedStyle(el).color));
+      assert.equal(new Set(colors).size, 3);
+    });
+
+    await step('Aus den Favoriten mischen und einzeln stoppen', async () => {
+      for (const title of ['Verlies', 'Regen', 'Wind', 'Explosion']) await row(title).click();
+      await page.waitForFunction(() => window.engine.running().length === 4 && window.engine.audibleMusic.size === 1);
+      await shot('7-favoriten');
+      const bar = page.locator('[data-running].running');
+      const visible = await bar.locator('.chip').evaluateAll((chips) => chips.every((c) => {
+        const box = c.getBoundingClientRect(); const area = c.parentElement.getBoundingClientRect();
+        return box.bottom <= area.bottom + 1 && box.right <= area.right + 1;
+      }));
+      assert.ok(visible, 'vier laufende Eintraege muessen ohne Schieben sichtbar sein');
+      assert.equal(await page.locator('[data-tab="ambient"]').getAttribute('data-running'), '2');
+      await page.getByLabel('Regen stoppen').click();
+      await row('Wind').click();
+      assert.equal(await page.evaluate(() => window.engine.ambient.size), 0);
+      await page.click('[data-stop-all]');
+    });
+
+    await step('Entfernen, Kategorie umbenennen und loeschen, Rueckgaengig', async () => {
+      await page.click('text=Favoriten bearbeiten');
+      await row('Dorffest').click();
+      await sheet.getByText('Aus Favoriten entfernen').click();
+      await row('Dorffest').waitFor({ state: 'detached' });
+      await page.click('.toast.show button');
+      await row('Dorffest').waitFor();
+      await chip('Verlies').click();
+      await page.click('text=„Verlies“ bearbeiten');
+      await sheet.getByLabel('Name der Kategorie').fill('Kerker');
+      await sheet.getByText('Umbenennen').click();
+      assert.equal((await titles()).length, 3);
+      await page.click('text=„Kerker“ bearbeiten');
+      await sheet.getByText('Kategorie löschen').click();
+      assert.equal(await chip('Kerker').count(), 0);
+      assert.equal((await titles()).length, 6);
+      await page.click('.toast.show button');
+      await chip('Kerker').waitFor();
+    });
+
+    await step('Tablet quer: Bereiche nebeneinander, Laufendes rechts', async () => {
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await chip('Alle').click();
+      await page.click('main .actions >> text=Fertig');
+      for (const title of ['Verlies', 'Regen', 'Wind']) await row(title).click();
+      await page.waitForFunction(() => window.engine.audibleMusic.size === 1);
+      await page.waitForTimeout(300);
+      await shot('9-favoriten-quer');
+      const boxes = await page.locator('.board section').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()));
+      assert.equal(new Set(boxes.map((b) => b.top)).size, 1);
+      const player = await page.locator('[data-player]').boundingBox();
+      assert.ok(boxes.every((b) => b.right <= player.x));
+      await page.setViewportSize({ width: 844, height: 390 });
+      await shot('favoriten-handy-quer');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.click('[data-stop-all]');
+    });
+
+    await step('Nach Neustart oeffnet die App mit den Favoriten', async () => {
+      await page.goto('about:blank');
+      await page.goto(BASE);
+      await row('Schwerthieb').waitFor();
+      assert.equal(await page.locator('[data-title]').textContent(), 'Favoriten');
+      await page.evaluate(() => {
+        const saved = JSON.parse(localStorage.getItem('rsb-settings'));
+        saved.favorites['audio/Sounds/Weg.mp3'] = [saved.scene];
+        localStorage.setItem('rsb-settings', JSON.stringify(saved));
+      });
+      await page.reload();
+      await page.getByText('1 Favorit fehlt').waitFor();
+    });
+  }
+
   if (part === 'oberflaeche') {
     await step('Titelende: naechster Titel der Kategorie', async () => {
       await setting({ afterTrack: 'next' });
@@ -243,11 +360,16 @@ async function run(part) {
 
     await page.click('[data-stop-all]');
     await step('Kein seitliches Scrollen, Tablet-Ansicht', async () => {
-      for (const [name, width, height] of [['klein', 320, 568], ['5-tablet', 1180, 820]]) {
+      for (const [name, width, height] of [['klein', 320, 568], ['5-tablet-quer', 1180, 820], ['tablet-klein-quer', 1024, 768], ['tablet-hoch', 820, 1180], ['handy-quer', 844, 390]]) {
         await page.setViewportSize({ width, height });
-        for (const area of ['atmosphere', 'ambient', 'sounds', 'settings']) {
+        for (const area of ['favorites', 'atmosphere', 'ambient', 'sounds', 'settings']) {
           await go(area);
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${area} ${width}`);
+        const logo = await page.evaluate(() => {
+          const { x, y, width: w, height: h } = document.querySelector('.brand img').getBoundingClientRect();
+          return { x, y, onTop: document.elementFromPoint(x + w / 2, y + h / 2)?.closest('.brand') !== null };
+        });
+        assert.ok(logo.onTop && logo.x < 40 && logo.y < 40, `Logo links oben, ${width}`);
         }
         await go('atmosphere', 'Dark');
         await row('Verlies').click();
@@ -272,7 +394,7 @@ async function run(part) {
   await browser.close();
 }
 
-const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'oberflaeche'];
+const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'oberflaeche'];
 Promise.all(parts.map(run))
   .then(() => console.log('Alle Tests bestanden.'))
   .catch((error) => { console.error(error); process.exit(1); });

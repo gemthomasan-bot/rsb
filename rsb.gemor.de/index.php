@@ -23,21 +23,24 @@ $v = rawurlencode(RSB_VERSION);
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Soundboard">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="assets/icons/icon-180.png">
+<link rel="icon" href="assets/icons/icon-32.png?v=<?= $v ?>" sizes="32x32" type="image/png">
+<link rel="icon" href="assets/icons/icon.svg?v=<?= $v ?>" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icons/icon-180.png?v=<?= $v ?>">
 <link rel="stylesheet" href="assets/app.css?v=<?= $v ?>">
 <script type="module" src="assets/app.js?v=<?= $v ?>"></script>
 </head>
 <body data-version="<?= htmlspecialchars(RSB_VERSION) ?>">
 <a class="skip" href="#main">Zum Inhalt springen</a>
 <header class="topbar">
+  <a class="brand" href="#/favorites" aria-label="Soundboard, zu den Favoriten"><img src="assets/icons/icon.svg?v=<?= $v ?>" width="36" height="36" alt=""><span>Soundboard</span></a>
   <button class="icon-btn" data-back hidden aria-label="Zurück">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <h1 data-title>RPG Soundboard</h1>
 </header>
 <main id="main" tabindex="-1" data-main></main>
-<section class="player" data-player hidden aria-label="Läuft gerade">
+<section class="player empty" data-player aria-labelledby="player-title">
+  <h2 id="player-title">Läuft gerade</h2>
   <div class="running" data-running></div>
   <button class="stop-all" data-stop-all>
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
@@ -45,6 +48,8 @@ $v = rawurlencode(RSB_VERSION);
   </button>
 </section>
 <nav class="tabs" aria-label="Hauptbereiche">
+  <a href="#/favorites" data-tab="favorites">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg>Favoriten</a>
   <a href="#/atmosphere" data-tab="atmosphere">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>Atmosphäre</a>
   <a href="#/ambient" data-tab="ambient">
@@ -54,7 +59,8 @@ $v = rawurlencode(RSB_VERSION);
   <a href="#/settings" data-tab="settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9M6 17v3M12 4v3M12 11v9M18 4v10M18 18v2"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen</a>
 </nav>
-<div class="toast" role="status" aria-live="polite" data-toast></div>
+<div class="toast" data-toast><span role="status" aria-live="polite"></span><button type="button" hidden></button></div>
+<dialog class="sheet" data-sheet aria-labelledby="sheet-title"></dialog>
 <noscript>Das Soundboard braucht JavaScript.</noscript>
 </body>
 </html>
