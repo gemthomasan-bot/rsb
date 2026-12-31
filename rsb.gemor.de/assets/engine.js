@@ -6,6 +6,7 @@ const DECLICK = 0.02;            // kuerzeste Blende, verhindert Knackser beim h
 const AMBIENT_LOOP_FADE = 2;     // Sekunden Ueberlappung, damit Ambient ohne Luecke wiederholt
 const AMBIENT_FADE = 1;          // weiches Einschalten von Ambient
 const STOP_FADE = 0.8;           // kurzes Ausblenden beim Stoppen per Tipp, in allen Bereichen gleich
+const PAUSE_FADE = 0.3;          // Pause und Weiter ohne Knacks
 const STREAM_FROM_BYTES = 3e6;   // groessere Sounds werden gestreamt statt komplett dekodiert
 const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speicher (Bytes)
 
@@ -17,6 +18,21 @@ export const CHANNELS = ['music', 'atmosphere'];
 
 /** Reglerstellung 0..1 zu Verstaerkung; quadratisch, weil das Ohr nicht linear hoert. */
 const loudness = (level) => level * level;
+
+/** Liefert jeweils einen zufaelligen anderen Titel; keiner kommt doppelt, bevor alle dran waren. */
+function shuffler(playlist, first) {
+  const heard = new Set([first.id]);
+  return (current) => {
+    let open = playlist.filter(({ id }) => !heard.has(id));
+    if (!open.length) {
+      heard.clear();
+      open = playlist.filter(({ id }) => id !== current.id);
+    }
+    const file = open[Math.floor(Math.random() * open.length)] ?? current;
+    heard.add(file.id);
+    return file;
+  };
+}
 
 /** Gain mit unterbrechbarer Blende gleicher Leistung (kein Lautstaerkeloch in der Mitte). */
 class Fader {
@@ -62,6 +78,7 @@ class Deck {
     this.swapping = false;
     this.stopping = false;
     this.dead = false;
+    this.paused = false;
     this.parts = [0, 1].map((index) => {
       const el = new Audio();
       el.preload = 'auto';
@@ -81,6 +98,7 @@ class Deck {
     this.parts[1].el.load();
     this.parts[0].el.src = this.file.url;
     await this.parts[0].el.play();
+    if (this.paused) this.parts[0].el.pause();
     if (!this.dead) this.main.fade(true, fadeSeconds);
   }
 
@@ -92,9 +110,12 @@ class Deck {
   }
 
   async advance(fadeSeconds) {
-    if (this.swapping || this.dead || this.stopping) return;
+    if (this.swapping || this.dead || this.stopping || this.paused) return;
     const file = this.next(this.file);
-    if (!file) { this.end(); return; }
+    if (!file) {
+      if (fadeSeconds === 0) this.end(); // sonst erst ganz ausspielen
+      return;
+    }
     this.swapping = true;
     const current = this.parts[this.active];
     const other = this.parts[1 - this.active];
@@ -106,6 +127,7 @@ class Deck {
       return;
     }
     if (this.dead) { other.el.pause(); return; }
+    if (this.paused) other.el.pause();
     other.fader.fade(true, fadeSeconds);
     current.fader.fade(false, fadeSeconds);
     this.active = 1 - this.active;
@@ -124,10 +146,26 @@ class Deck {
     this.levelNode.gain.setTargetAtTime(loudness(level), this.ctx.currentTime, 0.02);
   }
 
+  pause() {
+    this.paused = true;
+    for (const { el } of this.parts) el.pause();
+  }
+
+  unpause() {
+    this.paused = false;
+    this.resume();
+  }
+
+  /** Spielzeit des hoerbaren Titels in Sekunden; die Laenge ist NaN, solange sie unbekannt ist. */
+  times() {
+    const { currentTime, duration } = this.parts[this.active].el;
+    return { elapsed: currentTime, duration };
+  }
+
   /** Nach Anruf o. ae. pausiert das System die Elemente; hier geht es weiter. */
   resume() {
     const { el } = this.parts[this.active];
-    if (!this.dead && !this.swapping && el.src && el.paused && !el.ended) el.play().catch(() => {});
+    if (!this.dead && !this.paused && !this.swapping && el.src && el.paused && !el.ended) el.play().catch(() => {});
   }
 
   stop(seconds) {
@@ -151,13 +189,14 @@ class Deck {
 }
 
 export class Engine extends EventTarget {
-  /** settings: { volumes: {master, music, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack: {music, atmosphere}, loops } */
+  /** settings: { volumes: {master, music, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack: {music: shuffle|repeat|once, atmosphere: repeat|next}, loops } */
   constructor(settings) {
     super();
     this.settings = settings;
     this.ctx = null;
     this.current = { music: null, atmosphere: null };           // zuletzt gewaehlter Titel je Kanal
     this.audible = { music: new Set(), atmosphere: new Set() }; // hoerbare Titel, waehrend einer Blende mehrere
+    this.musicPaused = false;
     this.ambient = new Map();      // url -> Deck
     this.shots = new Set();        // laufende Sounds
     this.buffers = new Map();      // url -> { promise, bytes }, aelteste zuerst
@@ -180,9 +219,11 @@ export class Engine extends EventTarget {
       this.limiter = limiter;
       this.buses = { master: this.ctx.createGain() };
       this.buses.master.connect(limiter);
+      // Die Pause wirkt hinter allen Musiktiteln, also auch mitten in einer Ueberblendung
+      this.musicGate = new Fader(this.ctx, this.buses.master, true);
       for (const area of ['music', 'atmosphere', 'ambient', 'sounds']) {
         this.buses[area] = this.ctx.createGain();
-        this.buses[area].connect(this.buses.master);
+        this.buses[area].connect(area === 'music' ? this.musicGate.node : this.buses.master);
       }
       for (const [name, bus] of Object.entries(this.buses)) bus.gain.value = loudness(this.settings.volumes[name]);
     }
@@ -224,12 +265,23 @@ export class Engine extends EventTarget {
 
   async playTrack(channel, file, playlist) {
     this.unlock();
+    if (channel === 'music' && this.musicPaused) {
+      this.musicPaused = false;
+      this.musicGate.fade(true, 0);
+    }
+    const shuffled = shuffler(playlist, file);
     const previous = this.current[channel];
     const deck = new Deck(this.ctx, this.buses[channel], {
       file,
       loopFade: () => this.trackFade(),
-      next: (current) => (this.settings.afterTrack[channel] === 'next'
-        ? playlist[(playlist.indexOf(current) + 1) % playlist.length] : current),
+      next: (current) => {
+        switch (this.settings.afterTrack[channel]) {
+          case 'shuffle': return shuffled(current);
+          case 'next': return playlist[(playlist.indexOf(current) + 1) % playlist.length];
+          case 'once': return null;
+          default: return current;
+        }
+      },
       onChange: () => this.changed(),
       onEnd: (error) => {
         this.audible[channel].delete(deck);
@@ -261,6 +313,21 @@ export class Engine extends EventTarget {
   fadeOut(channel, seconds) {
     for (const deck of this.audible[channel]) deck.stop(seconds);
     this.audible[channel].clear();
+  }
+
+  /** Haelt nur den Bereich Musik an bzw. laesst ihn an derselben Stelle weiterlaufen. */
+  toggleMusicPause() {
+    const deck = this.current.music;
+    if (!deck) return;
+    this.musicPaused = !this.musicPaused;
+    this.musicGate.fade(!this.musicPaused, PAUSE_FADE);
+    clearTimeout(this.pauseTimer);
+    if (this.musicPaused) {
+      this.pauseTimer = setTimeout(() => { if (this.musicPaused) deck.pause(); }, PAUSE_FADE * 1000);
+    } else {
+      deck.unpause();
+    }
+    this.changed();
   }
 
   stopTrack(channel) {

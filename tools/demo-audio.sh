@@ -8,6 +8,7 @@ make() { ffmpeg -v error -y -f lavfi -i "$2" -ac 2 -b:a 128k "$out/$1"; }
 chord() { echo "aevalsrc='0.12*(sin(2*PI*$1*t)+sin(2*PI*$2*t)+sin(2*PI*$3*t))*(0.7+0.3*sin(2*PI*$4*t))':d=20:s=44100"; }
 make "Musik/Mittelalter/Fidel.mp3" "$(chord 392 494 587 3)"
 make "Musik/Mittelalter/Laute.mp3" "$(chord 330 415 494 4)"
+make "Musik/Mittelalter/Trommel.mp3" "$(chord 110 165 220 5)"
 make "Atmosphaere/Happy/01 - Dorffest.mp3" "$(chord 262 330 392 2)"
 make "Atmosphaere/Happy/02 - Gute_Reise.mp3" "$(chord 294 370 440 1.5)"
 make "Atmosphaere/Dark/Tiefes Verlies.mp3" "$(chord 73 87 110 0.2)"

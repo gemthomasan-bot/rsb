@@ -656,6 +656,108 @@ async function run(part) {
     });
   }
 
+  if (part === 'musikzeile') {
+    const now = page.locator('[data-now]');
+    const title = () => page.evaluate(() => window.engine.current.music?.file.title);
+    // Kurz vor das Ende springen; die Testdateien sind 20 s lang
+    const nearEnd = () => page.evaluate(() => {
+      const deck = window.engine.current.music;
+      deck.parts[deck.active].el.currentTime = 17.5;
+    });
+
+    await step('Continuous Play ist an; Spielzeit und Restzeit erscheinen in jedem Bereich', async () => {
+      await go('music', 'Mittelalter');
+      assert.equal(await page.getByRole('button', { name: 'Continuous Play' }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await now.isVisible(), false);
+      await setting({ fadeSeconds: 1 });
+      await row('Laute').click();
+      await page.waitForFunction(() => window.engine.audible.music.size === 1);
+      await page.waitForTimeout(1600);
+      await shot('19-musik');
+      for (const area of ['ambient', 'settings', 'favorites']) {
+        await go(area);
+        assert.match(await now.innerText(), /Laute\s+0:0\d\s+noch 0:1\d/);
+      }
+    });
+
+    await step('Pause haelt an derselben Stelle an, nur die Musik', async () => {
+      await go('ambient', 'Natur');
+      await row('Regen').click();
+      await page.getByLabel('Musik anhalten').click();
+      await page.waitForTimeout(600);
+      const time = () => page.evaluate(() => window.engine.current.music.times().elapsed);
+      const stopped = await time();
+      await row('Wind').click(); // eine andere Beruehrung weckt die Musik nicht auf
+      await page.waitForTimeout(700);
+      assert.equal(await time(), stopped);
+      assert.ok(await level('music') < 0.0001 || await page.evaluate(() => window.engine.musicGate.node.gain.value) < 0.0001);
+      assert.ok(await level('ambient') > 0.01);
+      await shot('20-pause');
+      await page.getByLabel('Musik weiterspielen').click();
+      await page.waitForTimeout(800);
+      const later = await time();
+      assert.ok(later > stopped && later < stopped + 2, `${stopped} -> ${later}`);
+      assert.ok(await level('music') > 0.01);
+    });
+
+    await step('Zufaellig weiter: alle drei Titel kommen, keiner doppelt hintereinander', async () => {
+      const heard = [await title()];
+      for (let i = 0; i < 4; i += 1) {
+        await nearEnd();
+        await page.waitForFunction((old) => window.engine.current.music.file.title !== old, heard.at(-1), { timeout: 5000 });
+        heard.push(await title());
+        await page.waitForTimeout(1200);
+      }
+      assert.equal(new Set(heard.slice(0, 3)).size, 3, heard.join(', '));
+      assert.match(await now.innerText(), new RegExp(heard.at(-1)));
+    });
+
+    await step('Pause mitten in der Ueberblendung ist still und geht danach weiter', async () => {
+      await setting({ fadeSeconds: 6 });
+      await go('music', 'Mittelalter');
+      const other = (await title()) === 'Laute' ? 'Fidel' : 'Laute';
+      await row(other).click();
+      await page.waitForTimeout(500);
+      await page.getByLabel('Musik anhalten').click();
+      await page.waitForTimeout(500);
+      assert.ok(await page.evaluate(() => window.engine.musicGate.node.gain.value) < 0.0001);
+      await page.getByLabel('Musik weiterspielen').click();
+      await page.waitForTimeout(700);
+      assert.ok(await level('music') > 0.005);
+      assert.equal(await title(), other);
+    });
+
+    await step('Neuer Titel waehrend der Pause spielt sofort', async () => {
+      await setting({ fadeSeconds: 1 });
+      await page.getByLabel('Musik anhalten').click();
+      await page.waitForTimeout(500);
+      await row('Trommel').click();
+      await page.waitForTimeout(1500);
+      assert.ok(await level('music') > 0.01);
+      assert.equal(await page.getByLabel('Musik anhalten').count(), 1);
+    });
+
+    await step('Einmal: Titel spielt ganz aus, dann verschwindet die Zeile', async () => {
+      await page.getByRole('button', { name: 'Einmal' }).click();
+      await nearEnd();
+      await page.waitForTimeout(1900); // 0,6 s vor Schluss, also innerhalb der Blendzeit
+      assert.equal(await title(), 'Trommel');
+      await now.waitFor({ state: 'hidden', timeout: 4000 });
+    });
+
+    await step('Tablet quer und Handy quer', async () => {
+      await row('Laute').click();
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await page.waitForTimeout(600);
+      await shot('21-musik-quer');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await shot('22-musik-handy-quer');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.getByLabel('Laute stoppen').click();
+      await now.waitFor({ state: 'hidden' });
+    });
+  }
+
   if (part === 'oberflaeche') {
     await step('Titelende: naechster Titel der Kategorie', async () => {
       await setting({ afterTrack: { music: 'next', atmosphere: 'next' } });
@@ -703,7 +805,7 @@ async function run(part) {
   await browser.close();
 }
 
-const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'verwaltung', 'soundsets', 'oberflaeche'];
+const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'verwaltung', 'soundsets', 'musikzeile', 'oberflaeche'];
 admin().then(() => Promise.all(parts.map(run)))
   .then(() => console.log('Alle Tests bestanden.'))
   .catch((error) => { console.error(error); process.exit(1); });

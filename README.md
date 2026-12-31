@@ -68,7 +68,9 @@ rsb_private/audio/
 
 ## Verhalten
 
-- **Musik und Atmosphäre:** je ein Titel, beide laufen nebeneinander. Ein neuer Titel wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende folgt bei Musik der nächste Titel der Kategorie, Atmosphäre wiederholt sich; beides ist einstellbar.
+- **Musik und Atmosphäre:** je ein Titel, beide laufen nebeneinander. Ein neuer Titel wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Atmosphäre wiederholt sich am Ende oder geht zum nächsten Titel.
+- **Continuous Play:** Nach einem Musiktitel folgt ein zufälliger anderer aus derselben Kategorie; keiner kommt doppelt, bevor alle dran waren. Aus Favoriten, Suche oder Soundset gestartet, wählt es unter den dort gezeigten Musiktiteln. Alternativen oben im Bereich Musik: „Wiederholen“ und „Einmal“.
+- **Musikzeile:** Solange Musik läuft, zeigt die Leiste in jedem Bereich Spielzeit und Restzeit und hat eine Taste für Pause.
 - **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
 - **Sounds:** beliebig viele verschiedene gleichzeitig, standardmäßig einmalig.
 - **Stoppen:** Ein zweiter Tipp auf etwas Laufendes blendet es in knapp einer Sekunde aus und stoppt es, in allen Bereichen.

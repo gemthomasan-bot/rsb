@@ -48,6 +48,17 @@ $v = rawurlencode(RSB_VERSION);
 <main id="main" tabindex="-1" data-main></main>
 <section class="player empty" data-player aria-labelledby="player-title">
   <h2 id="player-title">Läuft gerade</h2>
+  <div class="now" data-now data-area="music" hidden>
+    <button class="now-btn" type="button" data-pause aria-label="Musik anhalten"></button>
+    <div class="now-text">
+      <strong data-now-title></strong>
+      <progress data-now-bar max="1" value="0" aria-label="Fortschritt des Titels"></progress>
+      <span class="times"><span data-now-elapsed></span><span data-now-left></span></span>
+    </div>
+    <button class="now-btn plain" type="button" data-now-stop>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+    </button>
+  </div>
   <div class="running" data-running></div>
   <button class="stop-all" data-stop-all>
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>

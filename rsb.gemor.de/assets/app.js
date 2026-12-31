@@ -17,7 +17,7 @@ const main = $('main');
 
 const defaults = () => ({
   volumes: { master: 0.9, music: 0.7, atmosphere: 0.8, ambient: 0.7, sounds: 0.9 },
-  mode: 'fade', fadeSeconds: 4, afterTrack: { music: 'next', atmosphere: 'repeat' }, wakeLock: true, layers: {}, loops: {},
+  mode: 'fade', fadeSeconds: 4, afterTrack: { music: 'shuffle', atmosphere: 'repeat' }, wakeLock: true, layers: {}, loops: {},
   favorites: {}, // Dateischluessel -> Liste eigener Kategorien
   scenes: [], scene: null, // eigene Kategorien und die gerade gewaehlte (null = alle)
   adventure: null, // gewaehltes Abenteuer bei den Soundsets (null = alle)
@@ -64,6 +64,7 @@ function useAccount(user, prefs) {
     // bis Version 2.0 gab es nur einen Wert, den fuer die Atmosphaere
     afterTrack: { ...fresh.afterTrack, ...(typeof saved.afterTrack === 'string' ? { atmosphere: saved.afterTrack } : saved.afterTrack) },
   });
+  if (settings.afterTrack.music === 'next') settings.afterTrack.music = 'shuffle'; // Voreinstellung bis Version 2.2
   for (const [name, level] of Object.entries(settings.volumes)) engine.setVolume(name, level);
   const newer = prefs && prefs.savedAt >= settings.savedAt;
   if (newer) Object.assign(settings, prefs);
@@ -144,6 +145,7 @@ const ICONS = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   loop: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
 };
 
@@ -233,7 +235,7 @@ function areaPage(area, categoryName) {
   if (!library) return waiting();
   const { label, item } = AREAS[area];
   const { files, categories } = library[area];
-  const page = CHANNELS.includes(area) ? [modeSwitch()] : [];
+  const page = CHANNELS.includes(area) ? [...(area === 'music' ? [afterSwitch('music')] : []), modeSwitch()] : [];
 
   if (categoryName !== null) {
     const category = categories.find(({ name }) => name === categoryName);
@@ -432,6 +434,7 @@ function setRuns(files) {
   const own = ownIds(files);
   return startable(files)
     && CHANNELS.every((area) => !files[area].length || engine.current[area])
+    && !(files.music.length && engine.musicPaused)
     && files.ambient.every(({ url }) => engine.ambient.has(url))
     && engine.running().every(({ area, file }) => area === 'sounds' || own.has(file.id));
 }
@@ -443,6 +446,7 @@ function startSet(files) {
     // Musik und Atmosphaere loest playTrack selbst ab, damit sie ueberblenden
     if (!own.has(file.id) && !(CHANNELS.includes(area) && files[area].length)) stop();
   }
+  if (files.music.length && engine.musicPaused && own.has(engine.current.music?.file.id)) engine.toggleMusicPause();
   for (const area of CHANNELS) {
     if (files[area].length && !own.has(engine.current[area]?.file.id)) engine.playTrack(area, files[area][0], files[area]);
   }
@@ -1146,6 +1150,12 @@ function slider(label, { value, min = 0, max = 1, step = 0.01, format, oninput, 
   return h('div', { class: 'slider', 'data-area': area }, h('span', {}, label), output, input);
 }
 
+const AFTER = {
+  music: [['shuffle', 'Continuous Play'], ['repeat', 'Wiederholen'], ['once', 'Einmal']],
+  atmosphere: [['repeat', 'Wiederholen'], ['next', 'Nächster Titel']],
+};
+const afterSwitch = (area) => segmented(`Wenn ein Titel endet: ${AREAS[area].label}`, area, AFTER[area], null, settings.afterTrack);
+
 const percent = (value) => `${Math.round(value * 100)} %`;
 
 function settingsPage() {
@@ -1172,7 +1182,7 @@ function settingsPage() {
     h('div', { class: 'card' }, modeSwitch(syncDuration), duration),
     ...CHANNELS.flatMap((area) => [
       h('h2', {}, `Wenn ein Titel endet: ${AREAS[area].label}`),
-      h('div', { class: 'card' }, segmented(`Wenn ein Titel endet: ${AREAS[area].label}`, area, [['repeat', 'Wiederholen'], ['next', 'Nächster Titel']], null, settings.afterTrack)),
+      h('div', { class: 'card' }, afterSwitch(area)),
     ]),
     h('h2', {}, 'Gerät und Dateien'),
     h('div', { class: 'card' },
@@ -1250,11 +1260,48 @@ function refresh() {
     el.querySelector('.icon').replaceWith(icon(ICONS[on ? 'stop' : 'play']));
   }
   $('player').classList.toggle('empty', !running.length);
-  $('running').replaceChildren(...running.map(({ area: from, file, stop }) => h('button', {
+  $('running').replaceChildren(...running.filter((entry) => entry.area !== 'music').map(({ area: from, file, stop }) => h('button', {
     class: 'chip', type: 'button', 'data-area': from, 'aria-label': `${file.title} stoppen`, onclick: stop,
   }, icon(ICONS[from]), h('span', {}, file.title), icon(ICONS.close))));
+  renderNow();
   renderLayers();
   keepAwake();
+}
+
+// --- Musikzeile in der Leiste: Titel, Spielzeit, Pause ---
+
+const clock = (seconds) => {
+  const whole = Math.max(0, Math.floor(seconds));
+  const rest = String(whole % 60).padStart(2, '0');
+  return whole < 3600 ? `${Math.floor(whole / 60)}:${rest}` : `${Math.floor(whole / 3600)}:${String(Math.floor(whole / 60) % 60).padStart(2, '0')}:${rest}`;
+};
+
+let clockTimer = null;
+
+function renderNow() {
+  const deck = engine.current.music;
+  $('now').hidden = !deck;
+  if (!deck) {
+    clearInterval(clockTimer);
+    clockTimer = null;
+    return;
+  }
+  $('now-title').textContent = deck.file.title;
+  $('now-stop').setAttribute('aria-label', `${deck.file.title} stoppen`);
+  $('pause').setAttribute('aria-label', engine.musicPaused ? 'Musik weiterspielen' : 'Musik anhalten');
+  $('pause').replaceChildren(icon(ICONS[engine.musicPaused ? 'play' : 'pause']));
+  tickClock();
+  clockTimer ??= setInterval(tickClock, 500);
+}
+
+function tickClock() {
+  const deck = engine.current.music;
+  if (!deck) return;
+  const { elapsed, duration } = deck.times();
+  const known = Number.isFinite(duration);
+  $('now-elapsed').textContent = clock(elapsed);
+  $('now-left').textContent = known ? `noch ${clock(Math.ceil(duration) - Math.floor(elapsed))}` : 'lädt …';
+  $('now-bar').value = known && duration > 0 ? elapsed / duration : 0;
 }
 
 // --- Bildschirm wach halten ---
@@ -1276,6 +1323,8 @@ async function keepAwake() {
 
 engine.addEventListener('change', refresh);
 engine.addEventListener('failed', ({ detail }) => toast(`„${detail.title}“ lässt sich nicht abspielen. Prüfe Verbindung und Datei.`));
+$('pause').addEventListener('click', () => engine.toggleMusicPause());
+$('now-stop').addEventListener('click', () => engine.stopTrack('music'));
 $('save').addEventListener('click', saveDraft);
 $('stop-all').addEventListener('click', () => engine.stopAll());
 $('back').addEventListener('click', () => {

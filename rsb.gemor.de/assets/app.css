@@ -122,6 +122,8 @@ main > h2:first-child { margin-top: 4px; }
 
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: #0d1013; }
 main > .segmented { margin-bottom: 12px; }
+.segmented:has(button:nth-child(3)) { grid-auto-columns: minmax(0, auto); }
+.segmented:has(button:nth-child(3)) button { padding: 4px 6px; font-size: 14px; }
 .segmented button { min-height: 44px; padding: 4px 8px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-size: 15px; font-weight: 600; }
 .segmented button[aria-pressed="true"] { background: var(--area); color: var(--on-area); }
 
@@ -139,6 +141,20 @@ main > .segmented { margin-bottom: 12px; }
   background: #0d1013; border-top: 1px solid var(--line);
 }
 .player.empty, .player h2 { display: none; }
+.player { flex-wrap: wrap; }
+/* Musikzeile: eigene Zeile, solange noch anderes laeuft, sonst neben "Alles aus" */
+.now { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.player:not(.empty) .running:empty { display: none; }
+.player:has(.running:empty) .now { flex: 1 1 0; }
+.now-btn { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--area); color: var(--on-area); }
+.now-btn.plain { width: 44px; background: none; color: var(--area); }
+.now-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.now-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.2; color: var(--area); }
+.now-text progress { width: 100%; height: 5px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+.now-text progress::-webkit-progress-bar { background: var(--line); }
+.now-text progress::-webkit-progress-value { background: var(--area); }
+.now-text progress::-moz-progress-bar { background: var(--area); }
+.times { display: flex; gap: 6px; white-space: nowrap; justify-content: space-between; color: var(--muted); font-size: 12px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 /* Zwei Reihen ganz sichtbar; ab der dritten schaut ein Stueck heraus und zeigt, dass man schieben kann */
 .running { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 114px; overflow-y: auto; }
 .chip {
@@ -234,6 +250,8 @@ main > .field { background: var(--card); margin-bottom: 12px; }
   .tabs a[aria-current] { background: var(--bg); box-shadow: none !important; } /* Balken oben gilt nur fuer die Tab-Leiste */
   .player { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   .toast { left: calc(var(--side) + 16px); }
+  .player { flex-wrap: nowrap; }
+  .now { flex: 1 1 0; min-width: 240px; }
   .version { left: calc(22px + env(safe-area-inset-left)); bottom: calc(8px + env(safe-area-inset-bottom)); font-size: 12px; }
   .wide-only { display: flex !important; }
   .mixer { display: none; }
@@ -258,6 +276,11 @@ main > .field { background: var(--card); margin-bottom: 12px; }
     border: 0; border-left: 1px solid var(--line);
   }
   .player h2 { display: block; margin: 0; }
+  .now, .player:has(.running:empty) .now { flex: none; min-width: 0; }
+  .stop-all { margin-top: auto; }
+  .now { gap: 6px; }
+  .now-btn { width: 44px; height: 44px; }
+  .now-btn.plain { width: 32px; margin-right: -4px; }
   .player.empty .running::before { content: "Gerade ist es still."; color: var(--muted); font-size: 14px; }
   .player.empty .stop-all { visibility: hidden; }
   .running { flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; gap: 8px; max-height: none; }
