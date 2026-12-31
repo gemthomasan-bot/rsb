@@ -14,6 +14,23 @@ rsb_private/      nicht öffentlich erreichbar
 
 Bei Updates beide Ordner überschreiben. Eigene Dateien unter `audio/` bleiben dabei erhalten.
 
+### Hochladen über GitHub
+
+Unter „Settings > Secrets and variables > Actions“ einmalig anlegen:
+
+| Art | Name | Inhalt |
+| --- | --- | --- |
+| Secret | `SFTP_HOST` | Servername ohne `sftp://` |
+| Secret | `SFTP_USER` | Benutzername |
+| Secret | `SFTP_PASSWORD` | Passwort |
+| Variable | `SFTP_PUBLIC_PATH` | Pfad zu `rsb.gemor.de`, wie er nach der SFTP-Anmeldung lautet |
+| Variable | `SFTP_PRIVATE_PATH` | Pfad zu `rsb_private`, im selben Ordner wie `rsb.gemor.de` |
+| Variable | `SFTP_PORT` | optional, Standard 22 |
+| Variable | `SFTP_KNOWN_HOSTS` | empfohlen: Ausgabe von `ssh-keyscan -p <Port> <Host>`, damit das Passwort nur an den echten Server geht |
+
+Danach „Actions > Auf den Server hochladen > Run workflow“. Der Upload löscht auf dem Server nichts
+und überspringt `audio/`; dort werden nur die drei Hauptordner angelegt, falls sie fehlen.
+
 ## Audiodateien ablegen
 
 Jeder Unterordner ist eine Kategorie und erscheint automatisch in der App:

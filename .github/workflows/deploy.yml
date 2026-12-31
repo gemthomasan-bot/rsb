@@ -1,0 +1,31 @@
+name: Auf den Server hochladen
+
+# Nur von Hand: Actions > "Auf den Server hochladen" > "Run workflow"
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP-Syntax prüfen
+        run: find rsb.gemor.de rsb_private -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: lftp installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+      - name: Per SFTP hochladen
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          SFTP_PORT: ${{ vars.SFTP_PORT }}
+          SFTP_PUBLIC_PATH: ${{ vars.SFTP_PUBLIC_PATH }}
+          SFTP_PRIVATE_PATH: ${{ vars.SFTP_PRIVATE_PATH }}
+          SFTP_KNOWN_HOSTS: ${{ vars.SFTP_KNOWN_HOSTS }}
+        run: tools/deploy-sftp.sh
