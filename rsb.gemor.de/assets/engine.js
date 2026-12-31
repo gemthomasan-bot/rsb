@@ -1,0 +1,397 @@
+// Audio-Mischer: alle Quellen laufen ueber Web Audio zusammen.
+//   Atmosphaere / Ambient / Sounds -> je ein Bereichsregler -> Gesamt -> Begrenzer -> Ausgang
+// Web Audio ist noetig, weil iOS die Lautstaerke von <audio> nicht per Skript aendern laesst.
+
+const DECLICK = 0.02;            // kuerzeste Blende, verhindert Knackser beim harten Schnitt
+const AMBIENT_LOOP_FADE = 2;     // Sekunden Ueberlappung, damit Ambient ohne Luecke wiederholt
+const AMBIENT_FADE = 1;          // weiches Ein-/Ausschalten von Ambient
+const STREAM_FROM_BYTES = 3e6;   // groessere Sounds werden gestreamt statt komplett dekodiert
+const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speicher (Bytes)
+
+/** Reglerstellung 0..1 zu Verstaerkung; quadratisch, weil das Ohr nicht linear hoert. */
+const loudness = (level) => level * level;
+
+/** Gain mit unterbrechbarer Blende gleicher Leistung (kein Lautstaerkeloch in der Mitte). */
+class Fader {
+  constructor(ctx, target, open) {
+    this.ctx = ctx;
+    this.node = ctx.createGain();
+    this.node.connect(target);
+    this.from = this.to = open ? Math.PI / 2 : 0;
+    this.start = 0;
+    this.seconds = 1;
+    this.node.gain.value = open ? 1 : 0;
+  }
+
+  angle() {
+    const progress = Math.min(1, Math.max(0, (this.ctx.currentTime - this.start) / this.seconds));
+    return this.from + (this.to - this.from) * progress;
+  }
+
+  fade(open, seconds) {
+    this.from = this.angle();
+    this.to = open ? Math.PI / 2 : 0;
+    this.start = this.ctx.currentTime;
+    this.seconds = Math.max(DECLICK, seconds);
+    const curve = Float32Array.from({ length: 65 }, (_, i) => Math.sin(this.from + (this.to - this.from) * i / 64));
+    this.node.gain.cancelScheduledValues(0);
+    this.node.gain.setValueCurveAtTime(curve, this.start, this.seconds);
+  }
+}
+
+/**
+ * Ein gestreamter Titel. Zwei <audio>-Elemente wechseln sich ab, damit Wiederholung
+ * und Folgetitel ueberlappen koennen. Beide werden beim Antippen angelegt und geladen,
+ * sonst wuerde iOS das spaetere automatische Starten blockieren.
+ */
+class Deck {
+  constructor(ctx, bus, { file, level = 1, loopFade = () => 0, next = () => null, onChange, onEnd }) {
+    Object.assign(this, { ctx, file, level, loopFade, next, onChange, onEnd });
+    this.levelNode = ctx.createGain();
+    this.levelNode.gain.value = loudness(level);
+    this.levelNode.connect(bus);
+    this.main = new Fader(ctx, this.levelNode, false);
+    this.active = 0;
+    this.swapping = false;
+    this.stopping = false;
+    this.dead = false;
+    this.parts = [0, 1].map((index) => {
+      const el = new Audio();
+      el.preload = 'auto';
+      const fader = new Fader(ctx, this.main.node, index === 0);
+      const source = ctx.createMediaElementSource(el);
+      source.connect(fader.node);
+      el.addEventListener('timeupdate', () => this.watchEnd(index));
+      el.addEventListener('ended', () => {
+        if (index === this.active) this.advance(0);
+      });
+      return { el, fader, source };
+    });
+  }
+
+  /** Startet und meldet sich erst, wenn wirklich Ton laeuft. */
+  async start(fadeSeconds) {
+    this.parts[1].el.load();
+    this.parts[0].el.src = this.file.url;
+    await this.parts[0].el.play();
+    if (!this.dead) this.main.fade(true, fadeSeconds);
+  }
+
+  watchEnd(index) {
+    const { currentTime, duration } = this.parts[index].el;
+    if (index !== this.active || !Number.isFinite(duration)) return;
+    const fade = Math.min(this.loopFade(), duration / 3);
+    if (fade > 0 && duration - currentTime <= fade) this.advance(fade);
+  }
+
+  async advance(fadeSeconds) {
+    if (this.swapping || this.dead || this.stopping) return;
+    const file = this.next(this.file);
+    if (!file) { this.end(); return; }
+    this.swapping = true;
+    const current = this.parts[this.active];
+    const other = this.parts[1 - this.active];
+    try {
+      other.el.src = file.url;
+      await other.el.play();
+    } catch (error) {
+      if (!this.dead) this.end(error);
+      return;
+    }
+    if (this.dead) { other.el.pause(); return; }
+    other.fader.fade(true, fadeSeconds);
+    current.fader.fade(false, fadeSeconds);
+    this.active = 1 - this.active;
+    this.swapping = false;
+    this.file = file;
+    this.onChange();
+  }
+
+  end(error) {
+    this.dispose();
+    this.onEnd(error);
+  }
+
+  setLevel(level) {
+    this.level = level;
+    this.levelNode.gain.setTargetAtTime(loudness(level), this.ctx.currentTime, 0.02);
+  }
+
+  /** Nach Anruf o. ae. pausiert das System die Elemente; hier geht es weiter. */
+  resume() {
+    const { el } = this.parts[this.active];
+    if (!this.dead && !this.swapping && el.src && el.paused && !el.ended) el.play().catch(() => {});
+  }
+
+  stop(seconds) {
+    if (this.stopping || this.dead) return;
+    this.stopping = true;
+    this.main.fade(false, seconds);
+    setTimeout(() => this.dispose(), Math.max(DECLICK, seconds) * 1000 + 100);
+  }
+
+  dispose() {
+    if (this.dead) return;
+    this.dead = true;
+    for (const { el, source } of this.parts) {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+      source.disconnect();
+    }
+    this.levelNode.disconnect();
+  }
+}
+
+export class Engine extends EventTarget {
+  /** settings: { volumes: {master, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack } */
+  constructor(settings) {
+    super();
+    this.settings = settings;
+    this.ctx = null;
+    this.music = null;             // zuletzt gewaehlter Titel
+    this.audibleMusic = new Set(); // hoerbare Titel, waehrend einer Blende mehrere
+    this.ambient = new Map();      // url -> Deck
+    this.shots = new Set();        // laufende Sounds
+    this.buffers = new Map();      // url -> { promise, bytes }, aelteste zuerst
+    this.soundEpoch = 0;
+  }
+
+  /** Muss aus einer Beruehrung heraus aufgerufen werden, vorher erlaubt kein Browser Ton. */
+  unlock() {
+    if (!this.ctx) {
+      // iOS: auch bei stummgeschaltetem Telefon abspielen
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.25;
+      limiter.connect(this.ctx.destination);
+      this.limiter = limiter;
+      this.buses = { master: this.ctx.createGain() };
+      this.buses.master.connect(limiter);
+      for (const area of ['atmosphere', 'ambient', 'sounds']) {
+        this.buses[area] = this.ctx.createGain();
+        this.buses[area].connect(this.buses.master);
+      }
+      for (const [name, bus] of Object.entries(this.buses)) bus.gain.value = loudness(this.settings.volumes[name]);
+    }
+    this.resume();
+  }
+
+  resume() {
+    if (!this.ctx) return;
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    for (const deck of [...this.audibleMusic, ...this.ambient.values()]) deck.resume();
+  }
+
+  changed() { this.dispatchEvent(new Event('change')); }
+
+  failed(file) { this.dispatchEvent(new CustomEvent('failed', { detail: file })); }
+
+  setVolume(name, level) {
+    this.settings.volumes[name] = level;
+    if (this.ctx) this.buses[name].gain.setTargetAtTime(loudness(level), this.ctx.currentTime, 0.02);
+  }
+
+  musicFade() { return this.settings.mode === 'fade' ? this.settings.fadeSeconds : 0; }
+
+  // --- Atmosphaere: immer nur ein Titel, neuer loest alten ab ---
+
+  async playMusic(file, playlist) {
+    this.unlock();
+    const previous = this.music;
+    const deck = new Deck(this.ctx, this.buses.atmosphere, {
+      file,
+      loopFade: () => this.musicFade(),
+      next: (current) => (this.settings.afterTrack === 'next'
+        ? playlist[(playlist.indexOf(current) + 1) % playlist.length] : current),
+      onChange: () => this.changed(),
+      onEnd: (error) => {
+        this.audibleMusic.delete(deck);
+        if (this.music === deck) this.music = null;
+        if (error) this.failed(deck.file);
+        this.changed();
+      },
+    });
+    this.music = deck;
+    this.changed();
+    try {
+      await deck.start(this.musicFade());
+    } catch {
+      const superseded = this.music !== deck;
+      deck.dispose();
+      if (superseded) return;
+      // Der bisherige Titel laeuft weiter, wenn der neue nicht startet.
+      this.music = previous && this.audibleMusic.has(previous) ? previous : null;
+      this.failed(file);
+      this.changed();
+      return;
+    }
+    if (this.music !== deck) { deck.dispose(); return; }
+    // Erst jetzt den alten Titel abloesen: so entsteht beim Laden keine Stille.
+    this.fadeOutMusic(this.musicFade());
+    this.audibleMusic.add(deck);
+  }
+
+  fadeOutMusic(seconds) {
+    for (const deck of this.audibleMusic) deck.stop(seconds);
+    this.audibleMusic.clear();
+  }
+
+  stopMusic() {
+    this.fadeOutMusic(this.musicFade());
+    this.music = null;
+    this.changed();
+  }
+
+  // --- Ambient: beliebig viele Schichten in Endlosschleife ---
+
+  async toggleAmbient(file, level = 1) {
+    this.unlock();
+    if (this.ambient.has(file.url)) { this.stopAmbient(file.url); return; }
+    const forget = () => { if (this.ambient.get(file.url) === deck) this.ambient.delete(file.url); };
+    const deck = new Deck(this.ctx, this.buses.ambient, {
+      file, level,
+      loopFade: () => AMBIENT_LOOP_FADE,
+      next: (current) => current,
+      onChange: () => {},
+      onEnd: () => { forget(); this.failed(file); this.changed(); },
+    });
+    this.ambient.set(file.url, deck);
+    this.changed();
+    try {
+      await deck.start(AMBIENT_FADE);
+    } catch {
+      if (deck.dead || deck.stopping) return;
+      deck.dispose();
+      forget();
+      this.failed(file);
+      this.changed();
+    }
+  }
+
+  stopAmbient(url) {
+    this.ambient.get(url)?.stop(AMBIENT_FADE);
+    this.ambient.delete(url);
+    this.changed();
+  }
+
+  setLayerLevel(url, level) { this.ambient.get(url)?.setLevel(level); }
+
+  // --- Sounds: einmalig, duerfen sich ueberlagern ---
+
+  loadSound(file) {
+    let entry = this.buffers.get(file.url);
+    if (!entry) {
+      entry = { bytes: 0 };
+      entry.promise = fetch(file.url)
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.arrayBuffer();
+        })
+        .then((data) => this.ctx.decodeAudioData(data))
+        .then((buffer) => {
+          entry.bytes = buffer.length * buffer.numberOfChannels * 4;
+          this.trimBuffers(file.url);
+          return buffer;
+        });
+      entry.promise.catch(() => this.buffers.delete(file.url));
+    }
+    this.buffers.delete(file.url); // ans Ende: zuletzt benutzt
+    this.buffers.set(file.url, entry);
+    return entry.promise;
+  }
+
+  trimBuffers(keep) {
+    let total = 0;
+    for (const entry of this.buffers.values()) total += entry.bytes;
+    for (const [url, entry] of this.buffers) {
+      if (total <= BUFFER_LIMIT) return;
+      if (url === keep || !entry.bytes) continue;
+      total -= entry.bytes;
+      this.buffers.delete(url);
+    }
+  }
+
+  async playSound(file) {
+    this.unlock();
+    const epoch = this.soundEpoch;
+    if (file.size > STREAM_FROM_BYTES) { this.streamSound(file); return; }
+    let buffer;
+    try {
+      buffer = await this.loadSound(file);
+    } catch {
+      this.failed(file);
+      return;
+    }
+    if (epoch !== this.soundEpoch) return; // inzwischen wurde gestoppt
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    const fader = new Fader(this.ctx, this.buses.sounds, true);
+    source.connect(fader.node);
+    const shot = {
+      file,
+      stop: () => {
+        fader.fade(false, 0.05);
+        source.stop(this.ctx.currentTime + 0.1);
+      },
+    };
+    source.onended = () => {
+      fader.node.disconnect();
+      if (this.shots.delete(shot)) this.changed();
+    };
+    this.shots.add(shot);
+    source.start();
+    this.changed();
+  }
+
+  async streamSound(file) {
+    const forget = () => { if (this.shots.delete(shot)) this.changed(); };
+    const deck = new Deck(this.ctx, this.buses.sounds, { file, onChange: () => {}, onEnd: forget });
+    const shot = { file, stop: () => deck.stop(0.05) };
+    this.shots.add(shot);
+    this.changed();
+    try {
+      await deck.start(0);
+    } catch {
+      if (deck.dead || deck.stopping) return;
+      deck.dispose();
+      forget();
+      this.failed(file);
+    }
+  }
+
+  stopSounds(url) {
+    if (!url) this.soundEpoch += 1;
+    for (const shot of [...this.shots]) {
+      if (url && shot.file.url !== url) continue;
+      shot.stop();
+      this.shots.delete(shot);
+    }
+    this.changed();
+  }
+
+  /** Notbremse: alles sofort still, unabhaengig von der Ueberblend-Einstellung. */
+  stopAll() {
+    this.fadeOutMusic(0.15);
+    this.music = null;
+    for (const deck of this.ambient.values()) deck.stop(0.15);
+    this.ambient.clear();
+    this.stopSounds();
+  }
+
+  /** Was laeuft: [{ area, file, stop }], gleiche Sounds zusammengefasst. */
+  running() {
+    const list = [];
+    if (this.music) list.push({ area: 'atmosphere', file: this.music.file, stop: () => this.stopMusic() });
+    for (const [url, deck] of this.ambient) list.push({ area: 'ambient', file: deck.file, stop: () => this.stopAmbient(url) });
+    for (const file of new Set([...this.shots].map((shot) => shot.file))) {
+      list.push({ area: 'sounds', file, stop: () => this.stopSounds(file.url) });
+    }
+    return list;
+  }
+}

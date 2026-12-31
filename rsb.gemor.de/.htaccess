@@ -1,0 +1,14 @@
+<IfModule mod_mime.c>
+  AddType audio/mpeg .mp3
+  AddType audio/mp4 .m4a
+  AddType audio/wav .wav
+  AddType application/manifest+json .webmanifest
+</IfModule>
+<IfModule mod_headers.c>
+  <FilesMatch "\.(mp3|m4a|wav)$">
+    Header set Cache-Control "private, max-age=2592000"
+  </FilesMatch>
+  <FilesMatch "\.(js|css|webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

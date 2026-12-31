@@ -1,0 +1,5 @@
+# Audiodateien gehoeren auf den Server, nicht ins (oeffentliche) Repository
+/rsb.gemor.de/audio/**/*.*
+!/rsb.gemor.de/audio/**/.gitkeep
+/dist/
+/tests/out/

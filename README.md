@@ -1,0 +1,55 @@
+# RPG Soundboard
+
+Web-App für Handy und Tablet, die Musik, Ambient-Klänge und Geräusche für eine Rollenspielrunde mischt.
+PHP (ab 8.1) und Vanilla-JavaScript, ohne Datenbank und ohne Build-Schritt.
+
+## Installation
+
+Beide Ordner nebeneinander auf den Server legen, HTTPS muss aktiv sein:
+
+```
+rsb.gemor.de/     Webverzeichnis der Domain
+rsb_private/      nicht öffentlich erreichbar
+```
+
+Bei Updates beide Ordner überschreiben. Eigene Dateien unter `audio/` bleiben dabei erhalten.
+
+## Audiodateien ablegen
+
+Jeder Unterordner ist eine Kategorie und erscheint automatisch in der App:
+
+```
+rsb.gemor.de/audio/
+  Atmosphaere/Happy/Dorffest.mp3
+  Atmosphaere/Dark/Tiefes Verlies.mp3
+  Ambient/Natur/Regen.mp3        Ambient geht auch ohne Unterordner
+  Sounds/Kampf/Schwerthieb.mp3
+```
+
+- Der Titel kommt aus dem Dateinamen: `01 - Dunkler_Wald.mp3` erscheint als „Dunkler Wald“.
+- Neben MP3 gehen auch M4A und WAV.
+- Neue Dateien erscheinen nach „Einstellungen > Dateien neu einlesen“ oder beim nächsten Start.
+- Audiodateien sind per `.gitignore` ausgeschlossen, weil das Repository öffentlich ist.
+
+## Verhalten
+
+- **Atmosphäre:** immer ein Titel. Ein neuer wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende wiederholt er sich, oder der nächste Titel der Kategorie folgt.
+- **Ambient:** beliebig viele Klänge gleichzeitig, in Endlosschleife.
+- **Sounds:** einmalig, dürfen sich überlagern.
+- **Regler:** Gesamt, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
+
+## Bekannte Grenzen
+
+- Es gibt keine Anmeldung: Wer die Adresse kennt, kann die Dateien abspielen.
+- Die Oberfläche startet auch ohne Netz, die Audiodateien brauchen aber den Server.
+- Bei gesperrtem Bildschirm kann vor allem iOS den Ton anhalten. Die App hält den Bildschirm deshalb wach, solange etwas läuft.
+
+## Entwicklung
+
+```
+tools/demo-audio.sh                          # künstliche Testklänge (ffmpeg)
+PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8099 -t rsb.gemor.de
+node tests/app.test.cjs                      # braucht Playwright
+```
+
+Die Versionsnummer steht nur in `rsb_private/src/version.php`; bei jeder Auslieferung erhöhen.
