@@ -6,6 +6,7 @@ require privateDir() . '/src/bootstrap.php';
 require privateDir() . '/src/auth.php';
 require privateDir() . '/src/library.php';
 require privateDir() . '/src/files.php';
+require privateDir() . '/src/soundsets.php';
 
 $user = requireUser();
 adoptPublicFiles(dirname(__DIR__) . '/audio');
@@ -14,5 +15,6 @@ respond([
     'user'    => $user,
     'prefs'   => $prefs ? json_decode($prefs) : null,
     'chunk'   => uploadChunkBytes(),
+    'sets'    => listSoundsets($user['id']),
     'library' => readLibrary(),
 ]);

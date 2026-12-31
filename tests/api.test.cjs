@@ -77,7 +77,7 @@ const audio = (id) => `api/audio.php?f=${encodeURIComponent(id)}`;
     assert.equal((await send('c', 0, Buffer.alloc(data.length), { name: 'Leer.mp3' })).status, 400);
     assert.equal((await send('d', 0, data, { name: 'boese.php' })).status, 400);
     const odd = await send('e', 0, data, { name: '../../x.mp3', category: '../..' });
-    assert.ok(odd.status === 400 || (odd.id.startsWith('audio/Ambient/') && !odd.id.includes('..%2F')), JSON.stringify(odd));
+    assert.ok(odd.status === 400 || odd.status === 200 && (odd.id.startsWith('audio/Ambient/') && !odd.id.includes('..%2F')), JSON.stringify(odd));
     assert.equal(fs.existsSync(`${PRIVATE}/x.mp3`), false);
   });
 
@@ -85,6 +85,19 @@ const audio = (id) => `api/audio.php?f=${encodeURIComponent(id)}`;
     await user.action('prefs', { prefs: { favorites: {}, scenes: [], loops: {}, savedAt: 1 } });
     const { prefs } = await (await user.raw('api/library.php')).json();
     assert.deepEqual(prefs, { favorites: {}, scenes: [], loops: {}, savedAt: 1 });
+  });
+
+  await step('Soundsets gehoeren nur dem eigenen Konto', async () => {
+    const { id } = await user.action('set-save', { adventure: 'A', scene: 'S', items: [file] });
+    const mine = async (who) => (await (await who.raw('api/library.php')).json()).sets;
+    assert.deepEqual(await mine(user), [{ id, adventure: 'A', scene: 'S', items: [file] }]);
+    assert.deepEqual(await mine(chef), []);
+    assert.equal(await status(guest.post('set-save', { adventure: 'A', scene: 'S', items: [file] })), 401);
+    assert.equal(await status(chef.post('set-save', { id, adventure: 'X', scene: 'X', items: [file] })), 404);
+    await chef.action('set-delete', { id });
+    assert.equal((await mine(user)).length, 1);
+    assert.equal(await status(user.post('set-save', { adventure: 'A', scene: 'T', items: ['audio/../x.mp3'] })), 404);
+    assert.equal(await status(user.post('set-save', { adventure: 'A', scene: 'T', items: [] })), 400);
   });
 
   await step('Letzter Admin bleibt, neues Passwort meldet ueberall ab', async () => {

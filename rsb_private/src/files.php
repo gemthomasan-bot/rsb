@@ -16,7 +16,7 @@ function uploadChunkBytes(): int
 function cleanName(string $name, string $what): string
 {
     $name = trim(preg_replace('~[\x00-\x1f\x7f/\\\\:*?"<>|]+~u', ' ', $name) ?? '');
-    $name = ltrim($name, '.');
+    $name = ltrim($name, '. ');
     if ($name === '' || strlen($name) > 200) {
         throw new ApiError(400, "$what ist leer, zu lang oder enthält ungültige Zeichen.");
     }
@@ -25,7 +25,7 @@ function cleanName(string $name, string $what): string
 
 function targetPath(string $area, string $category, string $name): string
 {
-    $folder = ['atmosphere' => 'Atmosphaere', 'ambient' => 'Ambient', 'sounds' => 'Sounds'][$area]
+    $folder = ['music' => 'Musik', 'atmosphere' => 'Atmosphaere', 'ambient' => 'Ambient', 'sounds' => 'Sounds'][$area]
         ?? throw new ApiError(400, 'Unbekannter Bereich.');
     foreach (entries(AUDIO_DIR) as $existing) {
         if (areaOf($existing) === $area) {

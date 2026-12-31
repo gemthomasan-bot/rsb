@@ -45,6 +45,18 @@ function handleAction(): never
             }
             query('UPDATE users SET prefs = ? WHERE id = ?', [$prefs, $user['id']]);
             respond(['ok' => true]);
+        case 'set-save':
+            $user = requireUser();
+            $id = saveSoundset($user['id'], $number('id'), $text('adventure'), $text('scene'), $list('items'));
+            respond(['id' => $id, 'sets' => listSoundsets($user['id'])]);
+        case 'set-delete':
+            $user = requireUser();
+            query('DELETE FROM soundsets WHERE id = ? AND user_id = ?', [$number('id'), $user['id']]);
+            respond(['sets' => listSoundsets($user['id'])]);
+        case 'adventure-rename':
+            $user = requireUser();
+            renameAdventure($user['id'], $text('from'), $text('to'));
+            respond(['sets' => listSoundsets($user['id'])]);
         case 'tags':
             requireAdmin();
             changeTags($list('ids'), $list('add'), $list('remove'));

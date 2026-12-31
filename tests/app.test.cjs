@@ -28,7 +28,7 @@ async function run(part) {
   const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
   const row = (title) => page.locator('main .row', { hasText: title });
   const go = async (area, category) => {
-    await page.click(`[data-tab="${area}"]`);
+    await page.click(`[data-tab="${area}"]:visible`);
     await page.locator(`main[data-area="${area}"]`).waitFor();
     await page.waitForFunction(() => document.querySelector('[data-back]').hidden);
     if (category) {
@@ -67,7 +67,7 @@ async function run(part) {
 
     await step('Musik startet, Umlaut und # im Dateinamen funktionieren', async () => {
       await row('Dorffest').click();
-      await page.waitForFunction(() => window.engine.audibleMusic.size === 1);
+      await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
       await go('atmosphere', 'Dark');
       await setting({ fadeSeconds: 2 });
       await page.waitForTimeout(4200); // erste Blende (4 s) auslaufen lassen
@@ -75,11 +75,11 @@ async function run(part) {
     });
 
     await step('Ueberblenden: beide Titel gleichzeitig hoerbar, kein Loch', async () => {
-      await page.evaluate(() => { window.old = window.engine.music; });
+      await page.evaluate(() => { window.old = window.engine.current.atmosphere; });
       await row('Düsterer Wald').click();
       await page.waitForFunction(() => window.old.stopping);
       await page.waitForTimeout(1000);
-      const [oldGain, newGain] = await page.evaluate(() => [window.old.main.node.gain.value, window.engine.music.main.node.gain.value]);
+      const [oldGain, newGain] = await page.evaluate(() => [window.old.main.node.gain.value, window.engine.current.atmosphere.main.node.gain.value]);
       assert.ok(oldGain > 0.2 && newGain > 0.2, `${oldGain} / ${newGain}`);
       assert.ok(await level('atmosphere') > 0.01);
       await page.waitForFunction(() => window.old.dead);
@@ -87,11 +87,11 @@ async function run(part) {
 
     await step('Sofort wechseln: alter Titel ist gleich weg', async () => {
       await page.click('text=Sofort wechseln');
-      await page.evaluate(() => { window.old = window.engine.music; });
+      await page.evaluate(() => { window.old = window.engine.current.atmosphere; });
       await row('Verlies').click();
       await page.waitForFunction(() => window.old.stopping);
       await page.waitForTimeout(60);
-      const [oldGain, newGain] = await page.evaluate(() => [window.old.main.node.gain.value, window.engine.music.main.node.gain.value]);
+      const [oldGain, newGain] = await page.evaluate(() => [window.old.main.node.gain.value, window.engine.current.atmosphere.main.node.gain.value]);
       assert.ok(oldGain < 0.01 && newGain > 0.99, `${oldGain} / ${newGain}`);
     });
 
@@ -101,15 +101,15 @@ async function run(part) {
       await row('Verlies').click(); // laeuft evtl. noch als aktueller oder neuer Titel
       await row('Düsterer Wald').click();
       await page.waitForTimeout(2600);
-      assert.equal(await page.evaluate(() => window.engine.audibleMusic.size), 1);
-      assert.equal(await page.evaluate(() => window.engine.music.file.title), 'Düsterer Wald #2');
+      assert.equal(await page.evaluate(() => window.engine.audible.atmosphere.size), 1);
+      assert.equal(await page.evaluate(() => window.engine.current.atmosphere.file.title), 'Düsterer Wald #2');
     });
   }
 
   if (part === 'mischung') {
     await go('atmosphere', 'Dark');
     await row('Verlies').click();
-    await page.waitForFunction(() => window.engine.audibleMusic.size === 1);
+    await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
     await step('Mehrere Ambient-Klaenge laufen zur Musik und wiederholen lueckenlos', async () => {
       await go('ambient', 'Natur');
       await row('Regen').click();
@@ -291,7 +291,7 @@ async function run(part) {
 
     await step('Aus den Favoriten mischen und einzeln stoppen', async () => {
       for (const title of ['Verlies', 'Regen', 'Wind', 'Explosion']) await row(title).click();
-      await page.waitForFunction(() => window.engine.running().length === 4 && window.engine.audibleMusic.size === 1);
+      await page.waitForFunction(() => window.engine.running().length === 4 && window.engine.audible.atmosphere.size === 1);
       await shot('7-favoriten');
       const bar = page.locator('[data-running].running');
       const visible = await bar.locator('.chip').evaluateAll((chips) => chips.every((c) => {
@@ -331,7 +331,7 @@ async function run(part) {
       await chip('Alle').click();
       await page.click('main .actions >> text=Fertig');
       for (const title of ['Verlies', 'Regen', 'Wind']) await row(title).click();
-      await page.waitForFunction(() => window.engine.audibleMusic.size === 1);
+      await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
       await page.waitForTimeout(300);
       await shot('9-favoriten-quer');
       const boxes = await page.locator('.board section').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()));
@@ -479,12 +479,128 @@ async function run(part) {
     });
   }
 
+  if (part === 'soundsets') {
+    const sheet = page.locator('[data-sheet]');
+    const pickFile = async (area, title) => {
+      await page.locator(`main .areas [data-area="${area}"]`).click();
+      await row(title).click();
+    };
+    const running = () => page.evaluate(() => window.engine.running().map(({ file }) => file.title).sort());
+
+    await step('Soundset aus allen Bereichen zusammenstellen und speichern', async () => {
+      await go('sets');
+      await page.click('text=Neues Soundset');
+      await page.getByLabel('Abenteuer', { exact: true }).fill('Fluch des Moores');
+      await page.click('[data-save]');
+      await page.locator('.toast.show', { hasText: 'Die Szene braucht' }).waitFor(); // Fehler verliert keine Eingabe
+      await page.getByLabel('Szene', { exact: true }).fill('Ankunft im Dorf');
+      await pickFile('music', 'Laute');
+      await pickFile('atmosphere', 'Dorffest');
+      await pickFile('atmosphere', 'Verlies');
+      await page.getByLabel('Dateien filtern').fill('natur');
+      await pickFile('ambient', 'Regen');
+      await page.getByLabel('Dateien filtern').fill('');
+      await pickFile('sounds', 'Explosion');
+      await pickFile('ambient', 'Wind');
+      await page.getByLabel('Wind anhören').click();
+      await page.waitForFunction(() => window.engine.ambient.size === 1);
+      await page.waitForTimeout(5000);
+      await shot('15-soundset-bauen');
+      await page.getByLabel('Wind anhören').click();
+      await page.click('[data-save]');
+      await page.getByText('Szene starten').waitFor();
+      assert.deepEqual(await page.locator('main .row strong').allTextContents(), ['Laute', 'Dorffest', 'Tiefes Verlies', 'Regen', 'Wind', 'Explosion']);
+      assert.deepEqual(await running(), []);
+    });
+
+    await step('Ein Tipp startet Musik und Ambient, Sounds einzeln', async () => {
+      await page.click('.launch');
+      await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
+      assert.deepEqual(await running(), ['Dorffest', 'Laute', 'Regen', 'Wind']);
+      await row('Explosion').click();
+      await page.waitForFunction(() => window.engine.shots.size === 1);
+      await page.waitForTimeout(3000);
+      assert.ok(await level('music') > 0.01 && await level('atmosphere') > 0.01, 'Musik und Atmosphaere laufen nebeneinander');
+      await shot('16-soundset');
+    });
+
+    await step('Laufendes als zweite Szene speichern', async () => {
+      await page.getByLabel('Wind stoppen').click();
+      await page.getByLabel('Laute stoppen').click();
+      await go('atmosphere', 'Dark');
+      await row('Verlies').click();
+      await page.waitForFunction(() => window.engine.current.atmosphere.file.title === 'Tiefes Verlies');
+      await go('sets');
+      await page.click('text=Laufendes als Soundset');
+      assert.equal(await page.getByLabel('Abenteuer', { exact: true }).inputValue(), 'Fluch des Moores');
+      await page.getByLabel('Szene', { exact: true }).fill('ankunft im dorf');
+      await page.click('[data-save]');
+      await page.locator('.toast.show', { hasText: 'gibt es in diesem Abenteuer schon' }).waitFor();
+      await page.getByLabel('Szene', { exact: true }).fill('Im Moor');
+      await page.click('[data-save]');
+      await page.getByText('Szene stoppen').waitFor(); // genau diese Mischung laeuft ja
+    });
+
+    await step('Szenenwechsel ueber die Nachbar-Szene loest die alte ab', async () => {
+      await page.evaluate(() => { window.settings.fadeSeconds = 1; });
+      await page.locator('main .chips a', { hasText: 'Ankunft' }).click();
+      await page.getByText('Szene starten').waitFor();
+      await page.click('.launch');
+      // "Verlies" gehoert auch zur ersten Szene und laeuft deshalb weiter
+      assert.deepEqual(await running(), ['Laute', 'Regen', 'Tiefes Verlies', 'Wind']);
+      await go('sets');
+      await page.getByLabel('Szene Im Moor starten').click();
+      assert.deepEqual(await running(), ['Regen', 'Tiefes Verlies']);
+      await page.waitForTimeout(5000);
+      await shot('17-soundsets');
+      await page.getByLabel('Szene Im Moor starten').click();
+      assert.deepEqual(await running(), []);
+    });
+
+    await step('Bearbeiten, umbenennen, loeschen, Rueckgaengig', async () => {
+      await page.click('text=Abenteuer umbenennen');
+      await sheet.getByLabel('Name').fill('Moorhexe');
+      await sheet.getByRole('button', { name: 'Umbenennen' }).click();
+      await page.locator('main h2', { hasText: 'Moorhexe' }).waitFor();
+      await row('Im Moor').click();
+      await page.click('text=Soundset bearbeiten');
+      await pickFile('atmosphere', 'Verlies');
+      await page.click('[data-save]');
+      await page.getByText('Soundset bearbeiten').waitFor();
+      assert.deepEqual(await page.locator('main .row strong').allTextContents(), ['Regen']);
+      await page.click('text=Soundset bearbeiten');
+      await page.click('text=Soundset löschen');
+      await sheet.getByRole('button', { name: 'Löschen' }).click();
+      await row('Im Moor').waitFor({ state: 'detached' });
+      await page.click('.toast.show button');
+      await row('Im Moor').waitFor();
+    });
+
+    await step('Nach Neustart da, quer nebeneinander, auch ohne Netz sichtbar', async () => {
+      await page.goto('about:blank');
+      await page.goto(BASE);
+      await row('Ankunft im Dorf').click();
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await page.click('.launch');
+      await page.waitForTimeout(400);
+      await shot('18-soundset-quer');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.click('[data-stop-all]');
+      await page.evaluate(() => navigator.serviceWorker.ready);
+      await page.reload();
+      await row('Regen').waitFor();
+      await context.setOffline(true);
+      await page.reload();
+      await row('Regen').waitFor();
+    });
+  }
+
   if (part === 'oberflaeche') {
     await step('Titelende: naechster Titel der Kategorie', async () => {
-      await setting({ afterTrack: 'next' });
+      await setting({ afterTrack: { music: 'next', atmosphere: 'next' } });
       await go('atmosphere', 'Happy');
       await row('Dorffest').click();
-      await page.waitForFunction(() => window.engine.music?.file.title === 'Gute Reise', null, { timeout: 30000 });
+      await page.waitForFunction(() => window.engine.current.atmosphere?.file.title === 'Gute Reise', null, { timeout: 30000 });
       await page.locator('main .row.on', { hasText: 'Gute Reise' }).waitFor();
     });
 
@@ -492,7 +608,7 @@ async function run(part) {
     await step('Kein seitliches Scrollen, Tablet-Ansicht', async () => {
       for (const [name, width, height] of [['klein', 320, 568], ['5-tablet-quer', 1180, 820], ['tablet-klein-quer', 1024, 768], ['tablet-hoch', 820, 1180], ['handy-quer', 844, 390]]) {
         await page.setViewportSize({ width, height });
-        for (const area of ['favorites', 'atmosphere', 'ambient', 'sounds', 'settings']) {
+        for (const area of ['sets', 'favorites', 'music', 'atmosphere', 'ambient', 'sounds', 'settings']) {
           await go(area);
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${area} ${width}`);
         const logo = await page.evaluate(() => {
@@ -503,7 +619,7 @@ async function run(part) {
         }
         await go('atmosphere', 'Dark');
         await row('Verlies').click();
-        await page.waitForFunction(() => window.engine.audibleMusic.size === 1);
+        await page.waitForFunction(() => window.engine.audible.atmosphere.size === 1);
         await shot(name);
         await page.click('[data-stop-all]');
       }
@@ -524,7 +640,7 @@ async function run(part) {
   await browser.close();
 }
 
-const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'verwaltung', 'oberflaeche'];
+const parts = process.argv[2] ? [process.argv[2]] : ['musik', 'mischung', 'schleifen', 'favoriten', 'verwaltung', 'soundsets', 'oberflaeche'];
 admin().then(() => Promise.all(parts.map(run)))
   .then(() => console.log('Alle Tests bestanden.'))
   .catch((error) => { console.error(error); process.exit(1); });

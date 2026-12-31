@@ -1,0 +1,8 @@
+CREATE TABLE soundsets (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  adventure TEXT NOT NULL COLLATE NOCASE,
+  scene TEXT NOT NULL COLLATE NOCASE,
+  items TEXT NOT NULL,
+  UNIQUE (user_id, adventure, scene)
+);

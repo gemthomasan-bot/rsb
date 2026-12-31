@@ -40,6 +40,10 @@ $v = rawurlencode(RSB_VERSION);
   <a class="icon-btn search" href="#/search" aria-label="Suchen">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
   </a>
+  <a class="icon-btn mixer" href="#/settings" data-tab="settings" aria-label="Lautstärke und Einstellungen">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9M6 17v3M12 4v3M12 11v9M18 4v10M18 18v2"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="16" r="2"/></svg>
+  </a>
+  <button class="btn primary save" type="button" data-save>Speichern</button>
 </header>
 <main id="main" tabindex="-1" data-main></main>
 <section class="player empty" data-player aria-labelledby="player-title">
@@ -51,15 +55,19 @@ $v = rawurlencode(RSB_VERSION);
   </button>
 </section>
 <nav class="tabs" aria-label="Hauptbereiche">
+  <a href="#/sets" data-tab="sets">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/></svg>Soundsets</a>
   <a href="#/favorites" data-tab="favorites">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg>Favoriten</a>
+  <a href="#/music" data-tab="music">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>Musik</a>
   <a href="#/atmosphere" data-tab="atmosphere">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>Atmosphäre</a>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/><path d="M17 3v4M15 5h4"/></svg>Atmosphäre</a>
   <a href="#/ambient" data-tab="ambient">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.5 2.5 0 1 1-2.5 2.5"/></svg>Ambient</a>
   <a href="#/sounds" data-tab="sounds">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>Sounds</a>
-  <a href="#/settings" data-tab="settings">
+  <a class="wide-only" href="#/settings" data-tab="settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v9M6 17v3M12 4v3M12 11v9M18 4v10M18 18v2"/><circle cx="6" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen</a>
 </nav>
 <div class="toast" data-toast><span role="status" aria-live="polite"></span><button type="button" hidden></button></div>

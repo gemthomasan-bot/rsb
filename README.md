@@ -52,6 +52,7 @@ Am einfachsten in der App über „Dateien hochladen“ (bis 300 MB je Datei). G
 
 ```
 rsb_private/audio/
+  Musik/Mittelalter/Laute.mp3
   Atmosphaere/Happy/Dorffest.mp3
   Atmosphaere/Dark/Tiefes Verlies.mp3
   Ambient/Natur/Regen.mp3        jeder Bereich geht auch ohne Unterordner
@@ -67,14 +68,15 @@ rsb_private/audio/
 
 ## Verhalten
 
-- **Atmosphäre:** immer ein Titel. Ein neuer wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende wiederholt er sich, oder der nächste Titel der Kategorie folgt.
+- **Musik und Atmosphäre:** je ein Titel, beide laufen nebeneinander. Ein neuer Titel wird übergeblendet (1 bis 15 Sekunden) oder sofort gewechselt. Am Ende folgt bei Musik der nächste Titel der Kategorie, Atmosphäre wiederholt sich; beides ist einstellbar.
 - **Ambient:** beliebig viele Klänge gleichzeitig, standardmäßig in Schleife.
 - **Sounds:** beliebig viele gleichzeitig, standardmäßig einmalig. Ohne Schleife startet jeder Tipp den Sound zusätzlich, mit Schleife schaltet er ein und aus.
 - **Schleife:** Taste neben jedem Ambient-Klang und Sound. Sie wirkt auch, während die Datei läuft, und bleibt je Datei gespeichert.
+- **Soundsets:** stellen für jede Szene eines Abenteuers Dateien aus allen Bereichen zusammen. „Szene starten“ spielt die jeweils zuerst ausgewählte Musik und Atmosphäre und alle Ambient-Klänge des Sets und löst ab, was vorher lief. Sounds startet man einzeln. Soundsets gehören zum Benutzerkonto.
 - **Favoriten:** Der Stern neben jeder Datei legt sie auf die Favoritenseite, gemischt aus allen Bereichen. Eigene Kategorien (etwa „Taverne“) filtern dort mit einem Tipp. Eine Datei kann in mehreren Kategorien stehen. Favoriten gehören zum Benutzerkonto und erscheinen auf jedem Gerät. Wer auf zwei Geräten gleichzeitig ändert: Der jüngere Stand gewinnt.
 - **Laufendes:** Die Leiste unten (auf dem Tablet im Querformat die Spalte rechts) zeigt alles, was läuft, in der Farbe des Bereichs. Ein Tipp stoppt den Eintrag.
 - **Suche:** nach Titel, Schlagwort und Kategorie. `*` steht für beliebig viele Zeichen, `?` für genau eines.
-- **Regler:** Gesamt, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
+- **Regler:** Gesamt, Musik, Atmosphäre, Ambient, Sounds und je ein Regler pro laufendem Ambient-Klang. Alles wird auf dem Gerät gespeichert.
 
 ## Bekannte Grenzen
 

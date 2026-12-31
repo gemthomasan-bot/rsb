@@ -6,6 +6,7 @@ declare(strict_types=1);
 
 const AUDIO_EXTENSIONS = ['mp3' => 'audio/mpeg', 'm4a' => 'audio/mp4', 'wav' => 'audio/wav'];
 const AREAS = [
+    'music'      => ['musik', 'music'],
     'atmosphere' => ['atmosphaere', 'atmosphäre', 'atmosphere'],
     'ambient'    => ['ambient'],
     'sounds'     => ['sounds', 'sound'],

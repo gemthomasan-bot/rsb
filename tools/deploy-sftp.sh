@@ -33,7 +33,7 @@ fi
 
 export LFTP_PASSWORD="$SFTP_PASSWORD"
 # Privater Teil zuerst, damit die Webseite nie auf fehlende Dateien trifft.
-# audio/ bleibt aussen vor, nur die drei Hauptordner werden bei Bedarf angelegt.
+# audio/ bleibt aussen vor, nur die Hauptordner werden bei Bedarf angelegt.
 # Datenbank, Papierkorb und Einrichtungscode liegen nicht im Repository und bleiben unberuehrt.
 lftp -f /dev/stdin <<LFTP
 set cmd:fail-exit yes
@@ -45,7 +45,7 @@ open --user "$SFTP_USER" --env-password -p $port "sftp://$SFTP_HOST"
 mirror --reverse --no-perms --verbose --exclude ^audio/ rsb_private "$private"
 mirror --reverse --no-perms --verbose rsb.gemor.de "$public"
 set cmd:fail-exit no
-mkdir -p -f "$private/audio/Atmosphaere" "$private/audio/Ambient" "$private/audio/Sounds"
+mkdir -p -f "$private/audio/Musik" "$private/audio/Atmosphaere" "$private/audio/Ambient" "$private/audio/Sounds"
 set cmd:fail-exit yes
 cls -1 "$public/index.php" "$private/src/version.php" "$private/audio"
 LFTP

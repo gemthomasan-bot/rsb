@@ -1,8 +1,9 @@
-import { Engine, fileKey } from './engine.js';
+import { CHANNELS, Engine, fileKey } from './engine.js';
 
 const VERSION = document.body.dataset.version;
 const STORE = 'rsb-settings';
 const AREAS = {
+  music: { label: 'Musik', item: ['Titel', 'Titel'] },
   atmosphere: { label: 'Atmosphäre', item: ['Titel', 'Titel'] },
   ambient: { label: 'Ambient', item: ['Klang', 'Klänge'] },
   sounds: { label: 'Sounds', item: ['Sound', 'Sounds'] },
@@ -15,10 +16,11 @@ const main = $('main');
 // --- Einstellungen: Lautstaerken je Geraet, Favoriten und Schleifen je Benutzerkonto ---
 
 const defaults = () => ({
-  volumes: { master: 0.9, atmosphere: 0.8, ambient: 0.7, sounds: 0.9 },
-  mode: 'fade', fadeSeconds: 4, afterTrack: 'repeat', wakeLock: true, layers: {}, loops: {},
+  volumes: { master: 0.9, music: 0.7, atmosphere: 0.8, ambient: 0.7, sounds: 0.9 },
+  mode: 'fade', fadeSeconds: 4, afterTrack: { music: 'next', atmosphere: 'repeat' }, wakeLock: true, layers: {}, loops: {},
   favorites: {}, // Dateischluessel -> Liste eigener Kategorien
   scenes: [], scene: null, // eigene Kategorien und die gerade gewaehlte (null = alle)
+  adventure: null, // gewaehltes Abenteuer bei den Soundsets (null = alle)
   savedAt: 0, // letzte Aenderung an dem, was zum Konto gehoert
 });
 const settings = defaults();
@@ -57,7 +59,11 @@ function useAccount(user, prefs) {
   const saved = readStore(store) ?? readStore('rsb-settings') ?? {}; // zweites: Stand vor der Benutzerverwaltung
   try { localStorage.removeItem('rsb-settings'); } catch { /* egal */ }
   const fresh = defaults();
-  Object.assign(settings, fresh, saved, { volumes: { ...fresh.volumes, ...saved.volumes } });
+  Object.assign(settings, fresh, saved, {
+    volumes: { ...fresh.volumes, ...saved.volumes },
+    // bis Version 2.0 gab es nur einen Wert, den fuer die Atmosphaere
+    afterTrack: { ...fresh.afterTrack, ...(typeof saved.afterTrack === 'string' ? { atmosphere: saved.afterTrack } : saved.afterTrack) },
+  });
   for (const [name, level] of Object.entries(settings.volumes)) engine.setVolume(name, level);
   const newer = prefs && prefs.savedAt >= settings.savedAt;
   if (newer) Object.assign(settings, prefs);
@@ -97,6 +103,8 @@ function lock(reason) {
   engine.stopAll(); // zuerst: aktualisiert die Anzeige, die noch die Liste braucht
   session = null;
   library = null;
+  sets = [];
+  draft = null;
   if ($('sheet').open) $('sheet').close();
   render();
 }
@@ -104,6 +112,8 @@ function lock(reason) {
 const isAdmin = () => session?.user.role === 'admin';
 
 let library = null;
+let sets = [];     // Soundsets: { id, adventure, scene, items: [Dateischluessel] }
+let draft = null;  // Soundset in Bearbeitung, bleibt beim Blaettern erhalten
 let index = new Map(); // Dateischluessel -> { area, file }
 let editing = false;    // Favoriten bearbeiten
 let loadError = null; // Meldung, wenn die Liste nicht geladen werden konnte
@@ -133,6 +143,7 @@ const ICONS = {
   chevron: '<path d="M9 5l7 7-7 7"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   loop: '<path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/>',
+  play: '<path d="M8 5l11 7-11 7z"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
 };
 
@@ -159,6 +170,7 @@ async function loadLibrary() {
     if (session?.user.id !== answer.user.id) useAccount(answer.user, answer.prefs);
     session = { user: answer.user, chunk: answer.chunk };
     library = answer.library;
+    sets = answer.sets ?? [];
     gate = null;
     index = new Map(Object.entries(library).flatMap(([area, { files, categories }]) => [...files, ...categories.flatMap((c) => c.files)]
       .map((file) => [fileKey(file), { area, file }])));
@@ -175,8 +187,9 @@ function route() {
   const [area, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   let category = null;
   try { category = rest.length ? decodeURIComponent(rest.join('/')) : null; } catch { /* kaputte Adresse */ }
-  if (AREAS[area]) return { area, category };
+  if (AREAS[area] || area === 'sets') return { area, category };
   if (['settings', 'favorites', 'search', 'users'].includes(area)) return { area, category: null };
+  if (sets.length) return { area: 'sets', category: null };
   return { area: Object.keys(settings.favorites).length ? 'favorites' : 'atmosphere', category: null };
 }
 
@@ -194,7 +207,8 @@ function render() {
   const { area, category } = route();
   const inCategory = category !== null;
   if (area !== 'favorites') editing = false;
-  $('title').textContent = inCategory ? category : AREAS[area]?.label ?? { settings: 'Einstellungen', users: 'Benutzer', search: 'Suchen' }[area] ?? 'Favoriten';
+  $('save').hidden = !(area === 'sets' && (category === 'new' || category === 'edit') && library);
+  $('title').textContent = area === 'sets' ? setsTitle(category) : inCategory ? category : AREAS[area]?.label ?? { settings: 'Einstellungen', users: 'Benutzer', search: 'Suchen' }[area] ?? 'Favoriten';
   $('back').hidden = !inCategory && area !== 'users' && area !== 'search';
   for (const tab of document.querySelectorAll('[data-tab]')) {
     if (tab.dataset.tab === (area === 'users' ? 'settings' : area)) tab.setAttribute('aria-current', 'page');
@@ -202,7 +216,7 @@ function render() {
   }
   main.dataset.area = area;
   if (area !== 'search') lastPage = location.hash.replace(/^#\/?/, '') || area;
-  const page = { settings: settingsPage, favorites: favoritesPage, search: searchPage, users: usersPage }[area] ?? (() => areaPage(area, category));
+  const page = { settings: settingsPage, favorites: favoritesPage, search: searchPage, users: usersPage, sets: () => setsPage(category) }[area] ?? (() => areaPage(area, category));
   main.replaceChildren(...page().filter(Boolean));
   window.scrollTo(0, 0);
   refresh();
@@ -219,7 +233,7 @@ function areaPage(area, categoryName) {
   if (!library) return waiting();
   const { label, item } = AREAS[area];
   const { files, categories } = library[area];
-  const page = area === 'atmosphere' ? [modeSwitch()] : [];
+  const page = CHANNELS.includes(area) ? [modeSwitch()] : [];
 
   if (categoryName !== null) {
     const category = categories.find(({ name }) => name === categoryName);
@@ -269,7 +283,7 @@ function fileList(area, files) {
   if (managing) return manageList(area, files);
   return h('ul', { class: 'list' }, ...files.map((file) => h('li', { class: 'item', 'data-area': area },
     playButton(area, file, files),
-    area === 'atmosphere' ? null : loopButton(area, file),
+    CHANNELS.includes(area) ? null : loopButton(area, file),
     starButton(file))));
 }
 
@@ -296,8 +310,8 @@ function syncLoop(file) {
 function press(area, file, files) {
   if (area === 'sounds') engine.playSound(file);
   else if (area === 'ambient') engine.toggleAmbient(file, settings.layers[fileKey(file)] ?? 1);
-  else if (engine.music?.file.url === file.url) engine.stopMusic();
-  else engine.playMusic(file, files);
+  else if (engine.current[area]?.file.id === file.id) engine.stopTrack(area);
+  else engine.playTrack(area, file, files);
 }
 
 /** Kurze Sounds vorladen, damit sie beim Antippen ohne Verzoegerung kommen. */
@@ -349,7 +363,7 @@ function favoritesPage() {
   if (!library) return waiting();
   const keys = Object.keys(settings.favorites);
   if (!keys.length && !settings.scenes.length) {
-    return [notice('Noch keine Favoriten.', 'Tippe in Atmosphäre, Ambient oder Sounds auf den Stern neben einer Datei. Hier findest du dann alles für den Spieleabend zusammen.')];
+    return [notice('Noch keine Favoriten.', 'Tippe in Musik, Atmosphäre, Ambient oder Sounds auf den Stern neben einer Datei. Hier findest du dann alles für den Spieleabend zusammen.')];
   }
   const scene = settings.scenes.includes(settings.scene) ? settings.scene : null;
   const pick = (name) => { settings.scene = name; save(); render(); };
@@ -389,6 +403,271 @@ function favoritesPage() {
       save(); render(); toast('Fehlende Favoriten entfernt.', 'Rückgängig', undo);
     } }, 'Fehlende entfernen') : null));
   return page;
+}
+
+// --- Soundsets: Dateien aller Bereiche, geordnet nach Abenteuer und Szene ---
+
+const byName = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' });
+const adventures = () => [...new Set(sets.map(({ adventure }) => adventure))].sort(byName);
+const scenesOf = (adventure) => sets.filter((set) => set.adventure === adventure).sort((a, b) => byName(a.scene, b.scene));
+const setById = (id) => sets.find((set) => String(set.id) === id);
+
+/** Vorhandene Dateien eines Sets nach Bereich, in der Reihenfolge der Auswahl. */
+function setFiles({ items }) {
+  const files = Object.fromEntries(Object.keys(AREAS).map((area) => [area, []]));
+  for (const id of items) {
+    const entry = index.get(id);
+    if (entry) files[entry.area].push(entry.file);
+  }
+  return files;
+}
+
+/** Sounds starten nur einzeln; mit nur Sounds gibt es nichts gemeinsam zu starten. */
+const startable = (files) => files.music.length + files.atmosphere.length + files.ambient.length > 0;
+
+const ownIds = (files) => new Set(Object.values(files).flat().map(({ id }) => id));
+
+/** Eine Szene laeuft, wenn alles Zugehoerige laeuft und nichts Fremdes dazu (Sounds zaehlen nicht). */
+function setRuns(files) {
+  const own = ownIds(files);
+  return startable(files)
+    && CHANNELS.every((area) => !files[area].length || engine.current[area])
+    && files.ambient.every(({ url }) => engine.ambient.has(url))
+    && engine.running().every(({ area, file }) => area === 'sounds' || own.has(file.id));
+}
+
+/** Startet Musik, Atmosphaere und Ambient der Szene gemeinsam und loest ab, was sonst noch laeuft. */
+function startSet(files) {
+  const own = ownIds(files);
+  for (const { area, file, stop } of engine.running()) {
+    // Musik und Atmosphaere loest playTrack selbst ab, damit sie ueberblenden
+    if (!own.has(file.id) && !(CHANNELS.includes(area) && files[area].length)) stop();
+  }
+  for (const area of CHANNELS) {
+    if (files[area].length && !own.has(engine.current[area]?.file.id)) engine.playTrack(area, files[area][0], files[area]);
+  }
+  for (const file of files.ambient) {
+    if (!engine.ambient.has(file.url)) engine.toggleAmbient(file, settings.layers[fileKey(file)] ?? 1);
+  }
+}
+
+function stopSet(files) {
+  const own = ownIds(files);
+  for (const { file, stop } of engine.running()) if (own.has(file.id)) stop();
+}
+
+function toggleSet(set) {
+  const files = setFiles(set);
+  if (setRuns(files)) stopSet(files); else startSet(files);
+}
+
+/** Start-Knopf eines Sets an den Mischer anpassen. */
+function markSet(button) {
+  const on = setRuns(setFiles(setById(button.dataset.set)));
+  button.setAttribute('aria-pressed', String(on));
+  button.querySelector('.icon').replaceWith(icon(ICONS[on ? 'stop' : 'play']));
+  const label = button.querySelector('.label');
+  if (label) label.textContent = on ? 'Szene stoppen' : 'Szene starten';
+}
+
+function setsTitle(category) {
+  if (category === null) return 'Soundsets';
+  if (category === 'new') return 'Neues Soundset';
+  if (category === 'edit') return 'Bearbeiten';
+  return setById(category)?.scene ?? 'Soundsets';
+}
+
+function setsPage(category) {
+  if (!library) return waiting();
+  if (category === 'new' || category === 'edit') return setEditor(category);
+  return category === null ? setsOverview() : setPage(setById(category));
+}
+
+function newSetButtons(adventure) {
+  const begin = (items) => {
+    draft = { id: 0, adventure: adventure ?? '', scene: '', items };
+    draft.before = draftState();
+    location.hash = '#/sets/new';
+  };
+  return h('div', { class: 'actions' },
+    h('button', { class: 'btn', type: 'button', onclick: () => begin([]) }, 'Neues Soundset'),
+    h('button', { class: 'btn', type: 'button', onclick: () => {
+      const items = engine.running().map(({ file }) => file.id);
+      if (items.length) begin(items); else toast('Gerade läuft nichts, das sich speichern lässt.');
+    } }, 'Laufendes als Soundset'),
+    adventure ? h('button', { class: 'btn', type: 'button', onclick: () => adventureSheet(adventure) }, 'Abenteuer umbenennen') : null);
+}
+
+function setsOverview() {
+  const all = adventures();
+  if (!all.length) {
+    return [notice('Noch keine Soundsets.', 'Stelle für jede Szene deines Abenteuers Musik, Atmosphäre, Ambient und Sounds zusammen. Im Spiel startest du die Szene dann mit einem Tipp.'), newSetButtons(null)];
+  }
+  const chosen = all.includes(settings.adventure) ? settings.adventure : null;
+  const chip = (name, text) => h('button', {
+    class: 'pick', type: 'button', 'aria-pressed': String(chosen === name), onclick: () => { settings.adventure = name; save(); render(); },
+  }, text);
+  return [
+    all.length > 1 ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Abenteuer' }, chip(null, 'Alle'), ...all.map((name) => chip(name, name))) : null,
+    ...all.filter((name) => chosen === null || name === chosen).flatMap((name) => [
+      h('h2', {}, name),
+      h('ul', { class: 'list' }, ...scenesOf(name).map((set) => {
+        const files = setFiles(set);
+        return h('li', { class: 'item', 'data-area': 'sets' },
+          h('a', { class: 'row', href: `#/sets/${set.id}` }, h('span', { class: 'text' }, h('strong', {}, set.scene),
+            h('small', { class: 'mix' }, ...Object.entries(files).filter(([, list]) => list.length).map(([area, list]) => h('span', {
+              'data-area': area, 'aria-label': `${AREAS[area].label}: ${list.length}`,
+            }, icon(ICONS[area]), String(list.length)))))),
+          startable(files) ? h('button', {
+            class: 'side start', type: 'button', 'data-set': set.id, 'aria-label': `Szene ${set.scene} starten oder stoppen`, onclick: () => toggleSet(set),
+          }, icon(ICONS.play)) : null);
+      })),
+    ]),
+    newSetButtons(chosen ?? (all.length === 1 ? all[0] : null)),
+  ];
+}
+
+/** Dateien nach Bereichen nebeneinander bzw. untereinander als Kacheln. */
+const board = (files) => h('div', { class: 'board' }, ...Object.entries(files).filter(([, list]) => list.length).map(([area, list]) => h('section', {},
+  h('h2', { class: 'area', 'data-area': area }, icon(ICONS[area]), AREAS[area].label),
+  h('ul', { class: 'list tiles' }, ...list.map((file) => h('li', { class: 'item', 'data-area': area }, playButton(area, file, list, { withTags: false })))))));
+
+function setPage(set) {
+  if (!set) return [notice('Dieses Soundset gibt es nicht mehr.', 'Gehe zurück zu den Soundsets.')];
+  const files = setFiles(set);
+  const missing = set.items.filter((id) => !index.has(id)).length;
+  const siblings = scenesOf(set.adventure);
+  preload(files.sounds);
+  return [
+    h('p', { class: 'muted adventure' }, set.adventure),
+    siblings.length > 1 ? h('nav', { class: 'chips', 'aria-label': 'Szenen' }, ...siblings.map(({ id, scene }) => h('a', {
+      class: 'pick', href: `#/sets/${id}`, 'aria-current': id === set.id ? 'page' : null,
+    }, scene))) : null,
+    startable(files) ? h('button', { class: 'btn launch', type: 'button', 'data-set': set.id, onclick: () => toggleSet(set) },
+      icon(ICONS.play), h('span', { class: 'label' }, 'Szene starten')) : null,
+    board(files),
+    missing ? h('p', { class: 'muted' }, `${count(missing, ['Datei fehlt', 'Dateien fehlen'])} auf dem Server (umbenannt, verschoben oder gelöscht).`) : null,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => {
+      draft = { ...set, items: [...set.items] };
+      draft.before = draftState();
+      location.hash = '#/sets/edit';
+    } }, 'Soundset bearbeiten')),
+  ];
+}
+
+// --- Soundset zusammenstellen ---
+
+const draftState = () => JSON.stringify([draft.adventure, draft.scene, draft.items]);
+const draftChanged = () => draft !== null && draftState() !== draft.before;
+const picker = { area: 'music', text: '' };
+
+function setEditor(category) {
+  if (!draft || (category === 'edit') !== (draft.id !== 0)) {
+    if (category === 'edit') return [notice('Hier ist nichts in Bearbeitung.', 'Öffne ein Soundset und wähle „Soundset bearbeiten“.')];
+    draft = { id: 0, adventure: '', scene: '', items: [] };
+    draft.before = draftState();
+  }
+  const known = adventures();
+  const chips = known.map((name) => h('button', { class: 'pick', type: 'button', onclick: () => { draft.adventure = adventure.value = name; mark(); } }, name));
+  const mark = () => chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(known[i] === draft.adventure)));
+  const adventure = h('input', { type: 'text', class: 'field', maxlength: 60, value: draft.adventure, placeholder: 'z. B. Fluch des Moores', autocomplete: 'off', oninput: () => { draft.adventure = adventure.value; mark(); } });
+  const scene = h('input', { type: 'text', class: 'field', maxlength: 60, value: draft.scene, placeholder: 'z. B. Ankunft im Dorf', autocomplete: 'off', oninput: () => { draft.scene = scene.value; } });
+  mark();
+
+  const list = h('div', {});
+  const tabs = Object.keys(AREAS).map((area) => h('button', { type: 'button', 'data-area': area, onclick: () => { picker.area = area; showTabs(); showFiles(); } }));
+  const showTabs = () => Object.keys(AREAS).forEach((area, i) => {
+    const number = draft.items.filter((id) => index.get(id)?.area === area).length;
+    tabs[i].setAttribute('aria-pressed', String(picker.area === area));
+    tabs[i].replaceChildren(AREAS[area].label, ...(number ? [h('small', {}, ` ${number}`)] : []));
+  });
+  const showFiles = () => {
+    const { area } = picker;
+    const matches = fileMatcher(picker.text);
+    const groups = [{ name: '', files: library[area].files }, ...library[area].categories]
+      .map(({ name, files }) => ({ name, files: files.filter((file) => matches(file, name)) })).filter(({ files }) => files.length);
+    list.replaceChildren(...(groups.length ? groups.flatMap(({ name, files }) => [
+      h('h3', {}, name || 'Ohne Kategorie'),
+      h('ul', { class: 'list' }, ...files.map((file) => h('li', { class: 'item', 'data-area': area },
+        h('label', { class: 'row' },
+          h('input', { type: 'checkbox', checked: draft.items.includes(file.id), onchange: () => {
+            draft.items = draft.items.includes(file.id) ? draft.items.filter((id) => id !== file.id) : [...draft.items, file.id];
+            showTabs();
+          } }),
+          h('span', { class: 'text' }, h('strong', {}, file.title), file.tags.length ? h('small', {}, file.tags.join(', ')) : null)),
+        h('button', { class: 'side listen', type: 'button', 'data-listen': file.id, 'data-area': area, 'aria-label': `${file.title} anhören oder stoppen`, onclick: () => {
+          if (area === 'sounds' && engine.isPlaying(file)) engine.stopSounds(file.url); else press(area, file, [file]);
+        } }, icon(ICONS.play))))),
+    ]) : [h('p', { class: 'muted' }, picker.text ? 'Nichts gefunden.' : 'In diesem Bereich gibt es noch keine Dateien.')]));
+    refresh();
+  };
+  const filter = h('input', { type: 'search', class: 'field', value: picker.text, placeholder: 'Titel, Schlagwort oder Kategorie', 'aria-label': 'Dateien filtern', autocomplete: 'off', oninput: () => { picker.text = filter.value; showFiles(); } });
+  showTabs();
+  showFiles();
+
+  const missing = draft.items.filter((id) => !index.has(id));
+  return [
+    h('div', { class: 'stack' },
+      h('label', {}, 'Abenteuer', adventure),
+      known.length ? h('div', { class: 'chips wrap', role: 'group', 'aria-label': 'Vorhandene Abenteuer' }, ...chips) : null,
+      h('label', {}, 'Szene', scene)),
+    h('h2', {}, 'Dateien auswählen'),
+    h('div', { class: 'segmented areas', role: 'group', 'aria-label': 'Bereich' }, ...tabs),
+    filter, list,
+    missing.length ? h('p', { class: 'muted' }, `${count(missing.length, ['ausgewählte Datei fehlt', 'ausgewählte Dateien fehlen'])} auf dem Server. `,
+      h('button', { class: 'btn', type: 'button', onclick: () => { draft.items = draft.items.filter((id) => index.has(id)); render(); } }, 'Aus der Auswahl nehmen')) : null,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => {
+        const { id } = draft;
+        draft = null;
+        location.hash = id ? `#/sets/${id}` : '#/sets';
+      } }, 'Abbrechen'),
+      draft.id ? h('button', { class: 'btn danger', type: 'button', onclick: deleteSetSheet }, 'Soundset löschen') : null),
+  ];
+}
+
+async function saveDraft() {
+  const button = $('save');
+  button.disabled = true;
+  try {
+    const { id, adventure, scene, items } = draft;
+    const answer = await api('set-save', { id, adventure, scene, items });
+    sets = answer.sets;
+    draft = null;
+    location.hash = `#/sets/${answer.id}`;
+  } catch (error) { toast(error.message); }
+  button.disabled = false;
+}
+
+function deleteSetSheet() {
+  const { id } = draft;
+  const { adventure, scene, items } = setById(String(id));
+  const message = h('p', { class: 'error', role: 'alert' });
+  openSheet(`„${scene}“ löschen?`, [
+    h('p', {}, 'Nur die Zusammenstellung verschwindet. Die Audiodateien bleiben.'), message,
+    h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+      try {
+        ({ sets } = await api('set-delete', { id }));
+        draft = null;
+        $('sheet').close();
+        location.hash = '#/sets';
+        toast(`Soundset „${scene}“ gelöscht.`, 'Rückgängig', async () => {
+          try { ({ sets } = await api('set-save', { adventure, scene, items })); render(); } catch (error) { toast(error.message); }
+        });
+      } catch (error) { message.textContent = error.message; }
+    } }, 'Löschen'),
+  ], null, 'Abbrechen');
+}
+
+function adventureSheet(from) {
+  const name = h('input', { type: 'text', class: 'field', maxlength: 60, value: from, autocomplete: 'off', required: true });
+  openSheet('Abenteuer umbenennen', [accountForm([['Name', name]], 'Umbenennen', async () => {
+    ({ sets } = await api('adventure-rename', { from, to: name.value }));
+    if (settings.adventure === from) settings.adventure = name.value.trim();
+    save();
+    $('sheet').close();
+    render();
+  })], null, 'Abbrechen');
 }
 
 function openSheet(title, content, onclose, closeLabel = 'Fertig') {
@@ -447,7 +726,7 @@ function favoriteSheet(file, onclose) {
       save();
       redraw();
     }),
-    area === 'atmosphere' ? null : h('label', { class: 'check' }, h('span', {}, 'In Schleife abspielen'), looped),
+    CHANNELS.includes(area) ? null : h('label', { class: 'check' }, h('span', {}, 'In Schleife abspielen'), looped),
     h('button', { class: 'btn danger', type: 'button', onclick: () => {
       delete settings.favorites[key];
       save();
@@ -491,19 +770,22 @@ function wordPattern(word) {
   return new RegExp(wild ? `^${body}$` : body, 'iu');
 }
 
+/** Prueft Dateien gegen einen Suchtext: jedes Wort muss in Titel, Schlagwort oder Kategorie vorkommen. */
+function fileMatcher(text) {
+  const patterns = text.normalize('NFC').split(/\s+/).filter(Boolean).map(wordPattern);
+  return (file, category) => {
+    const words = [file.title, ...file.title.split(/\s+/), ...file.tags, category].map((word) => word.normalize('NFC'));
+    return patterns.every((pattern) => words.some((word) => pattern.test(word)));
+  };
+}
+
 function findFiles() {
-  const patterns = search.text.normalize('NFC').split(/\s+/).filter(Boolean).map(wordPattern);
-  if (!patterns.length && !search.tags.size) return null;
-  const found = [];
-  for (const [area, { files, categories }] of Object.entries(library)) {
-    for (const { name, files: inside } of [{ name: '', files }, ...categories]) {
-      for (const file of inside) {
-        const words = [file.title, ...file.title.split(/\s+/), ...file.tags, name].map((text) => text.normalize('NFC'));
-        if ([...search.tags].every((tag) => file.tags.includes(tag)) && patterns.every((p) => words.some((text) => p.test(text)))) found.push({ area, file });
-      }
-    }
-  }
-  return found;
+  if (!search.text.trim() && !search.tags.size) return null;
+  const matches = fileMatcher(search.text);
+  return Object.entries(library).flatMap(([area, { files, categories }]) => [{ name: '', files }, ...categories]
+    .flatMap(({ name, files: inside }) => inside
+      .filter((file) => [...search.tags].every((tag) => file.tags.includes(tag)) && matches(file, name))
+      .map((file) => ({ area, file }))));
 }
 
 function allTags() {
@@ -836,11 +1118,11 @@ function userSheet(user, show) {
 
 // --- Einstellungen ---
 
-function segmented(label, key, options, onchange) {
+function segmented(label, key, options, onchange, target = settings) {
   const buttons = options.map(([value, text]) => h('button', {
-    type: 'button', 'aria-pressed': String(settings[key] === value),
+    type: 'button', 'aria-pressed': String(target[key] === value),
     onclick: () => {
-      settings[key] = value;
+      target[key] = value;
       save();
       buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(options[i][0] === value)));
       onchange?.();
@@ -849,7 +1131,7 @@ function segmented(label, key, options, onchange) {
   return h('div', { class: 'segmented', role: 'group', 'aria-label': label }, ...buttons);
 }
 
-const modeSwitch = (onchange) => segmented('Musikwechsel', 'mode', [['fade', 'Überblenden'], ['cut', 'Sofort wechseln']], onchange);
+const modeSwitch = (onchange) => segmented('Titelwechsel', 'mode', [['fade', 'Überblenden'], ['cut', 'Sofort wechseln']], onchange);
 
 function slider(label, { value, min = 0, max = 1, step = 0.01, format, oninput, area }) {
   const output = h('output', {}, format(value));
@@ -886,12 +1168,14 @@ function settingsPage() {
   });
   return [
     h('h2', {}, 'Lautstärke'),
-    h('div', { class: 'card' }, volume('master', 'Gesamt'), volume('atmosphere', 'Atmosphäre'), volume('ambient', 'Ambient'), volume('sounds', 'Sounds')),
+    h('div', { class: 'card' }, volume('master', 'Gesamt'), volume('music', 'Musik'), volume('atmosphere', 'Atmosphäre'), volume('ambient', 'Ambient'), volume('sounds', 'Sounds')),
     h('div', { 'data-layers': true }),
-    h('h2', {}, 'Musikwechsel'),
+    h('h2', {}, 'Titelwechsel bei Musik und Atmosphäre'),
     h('div', { class: 'card' }, modeSwitch(syncDuration), duration),
-    h('h2', {}, 'Wenn ein Musiktitel endet'),
-    h('div', { class: 'card' }, segmented('Wenn ein Musiktitel endet', 'afterTrack', [['repeat', 'Wiederholen'], ['next', 'Nächster Titel']])),
+    ...CHANNELS.flatMap((area) => [
+      h('h2', {}, `Wenn ein Titel endet: ${AREAS[area].label}`),
+      h('div', { class: 'card' }, segmented(`Wenn ein Titel endet: ${AREAS[area].label}`, area, [['repeat', 'Wiederholen'], ['next', 'Nächster Titel']], null, settings.afterTrack)),
+    ]),
     h('h2', {}, 'Gerät und Dateien'),
     h('div', { class: 'card' },
       h('label', { class: 'check' }, h('span', {}, 'Bildschirm anlassen, solange etwas läuft'), awake),
@@ -962,6 +1246,13 @@ function refresh() {
     const files = library[area].categories.find(({ name }) => name === row.dataset.category).files;
     row.querySelector('.badge').hidden = !files.some(({ id }) => ids.has(id));
   }
+  for (const el of main.querySelectorAll('[data-set]')) markSet(el);
+  for (const el of main.querySelectorAll('[data-listen]')) {
+    const on = ids.has(el.dataset.listen);
+    if (el.getAttribute('aria-pressed') === String(on)) continue;
+    el.setAttribute('aria-pressed', String(on));
+    el.querySelector('.icon').replaceWith(icon(ICONS[on ? 'stop' : 'play']));
+  }
   $('player').classList.toggle('empty', !running.length);
   $('running').replaceChildren(...running.map(({ area: from, file, stop }) => h('button', {
     class: 'chip', type: 'button', 'data-area': from, 'aria-label': `${file.title} stoppen`, onclick: stop,
@@ -989,14 +1280,16 @@ async function keepAwake() {
 
 engine.addEventListener('change', refresh);
 engine.addEventListener('failed', ({ detail }) => toast(`„${detail.title}“ lässt sich nicht abspielen. Prüfe Verbindung und Datei.`));
+$('save').addEventListener('click', saveDraft);
 $('stop-all').addEventListener('click', () => engine.stopAll());
 $('back').addEventListener('click', () => {
   const { area, category } = route();
+  if (area === 'sets' && category === 'edit') { location.hash = `#/sets/${draft?.id ?? ''}`; return; }
   location.hash = `#/${category !== null ? area : area === 'users' ? 'settings' : lastPage}`;
 });
 window.addEventListener('hashchange', () => { managing = null; render(); });
 window.addEventListener('pagehide', () => { if (syncTimer) pushPrefs(); });
-window.addEventListener('beforeunload', (event) => { if (uploads > 0) event.preventDefault(); });
+window.addEventListener('beforeunload', (event) => { if (uploads > 0 || draftChanged()) event.preventDefault(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { engine.resume(); keepAwake(); }
 });

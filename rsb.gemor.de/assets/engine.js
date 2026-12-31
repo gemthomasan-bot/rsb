@@ -1,5 +1,5 @@
 // Audio-Mischer: alle Quellen laufen ueber Web Audio zusammen.
-//   Atmosphaere / Ambient / Sounds -> je ein Bereichsregler -> Gesamt -> Begrenzer -> Ausgang
+//   Musik / Atmosphaere / Ambient / Sounds -> je ein Bereichsregler -> Gesamt -> Begrenzer -> Ausgang
 // Web Audio ist noetig, weil iOS die Lautstaerke von <audio> nicht per Skript aendern laesst.
 
 const DECLICK = 0.02;            // kuerzeste Blende, verhindert Knackser beim harten Schnitt
@@ -10,6 +10,9 @@ const BUFFER_LIMIT = 80e6;       // Obergrenze fuer dekodierte Sounds im Speiche
 
 /** Schluessel einer Datei fuer gespeicherte Vorlieben. */
 export const fileKey = (file) => file.id;
+
+/** Bereiche, in denen immer nur ein Titel laeuft und der naechste ihn abloest. */
+export const CHANNELS = ['music', 'atmosphere'];
 
 /** Reglerstellung 0..1 zu Verstaerkung; quadratisch, weil das Ohr nicht linear hoert. */
 const loudness = (level) => level * level;
@@ -147,13 +150,13 @@ class Deck {
 }
 
 export class Engine extends EventTarget {
-  /** settings: { volumes: {master, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack, loops } */
+  /** settings: { volumes: {master, music, atmosphere, ambient, sounds}, mode, fadeSeconds, afterTrack: {music, atmosphere}, loops } */
   constructor(settings) {
     super();
     this.settings = settings;
     this.ctx = null;
-    this.music = null;             // zuletzt gewaehlter Titel
-    this.audibleMusic = new Set(); // hoerbare Titel, waehrend einer Blende mehrere
+    this.current = { music: null, atmosphere: null };           // zuletzt gewaehlter Titel je Kanal
+    this.audible = { music: new Set(), atmosphere: new Set() }; // hoerbare Titel, waehrend einer Blende mehrere
     this.ambient = new Map();      // url -> Deck
     this.shots = new Set();        // laufende Sounds
     this.buffers = new Map();      // url -> { promise, bytes }, aelteste zuerst
@@ -176,7 +179,7 @@ export class Engine extends EventTarget {
       this.limiter = limiter;
       this.buses = { master: this.ctx.createGain() };
       this.buses.master.connect(limiter);
-      for (const area of ['atmosphere', 'ambient', 'sounds']) {
+      for (const area of ['music', 'atmosphere', 'ambient', 'sounds']) {
         this.buses[area] = this.ctx.createGain();
         this.buses[area].connect(this.buses.master);
       }
@@ -188,7 +191,7 @@ export class Engine extends EventTarget {
   resume() {
     if (!this.ctx) return;
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
-    for (const deck of [...this.audibleMusic, ...this.ambient.values()]) deck.resume();
+    for (const deck of [...this.audible.music, ...this.audible.atmosphere, ...this.ambient.values()]) deck.resume();
     for (const shot of this.shots) shot.resume();
   }
 
@@ -201,7 +204,7 @@ export class Engine extends EventTarget {
     if (this.ctx) this.buses[name].gain.setTargetAtTime(loudness(level), this.ctx.currentTime, 0.02);
   }
 
-  musicFade() { return this.settings.mode === 'fade' ? this.settings.fadeSeconds : 0; }
+  trackFade() { return this.settings.mode === 'fade' ? this.settings.fadeSeconds : 0; }
 
   // --- Schleifen: je Datei gemerkt; Ambient laeuft ohne eigene Wahl in Schleife, Sounds nicht ---
 
@@ -218,52 +221,52 @@ export class Engine extends EventTarget {
 
   isPlaying(file) { return this.running().some((entry) => entry.file.url === file.url); }
 
-  // --- Atmosphaere: immer nur ein Titel, neuer loest alten ab ---
+  // --- Musik und Atmosphaere: je ein Titel, ein neuer loest den alten ab; beide laufen nebeneinander ---
 
-  async playMusic(file, playlist) {
+  async playTrack(channel, file, playlist) {
     this.unlock();
-    const previous = this.music;
-    const deck = new Deck(this.ctx, this.buses.atmosphere, {
+    const previous = this.current[channel];
+    const deck = new Deck(this.ctx, this.buses[channel], {
       file,
-      loopFade: () => this.musicFade(),
-      next: (current) => (this.settings.afterTrack === 'next'
+      loopFade: () => this.trackFade(),
+      next: (current) => (this.settings.afterTrack[channel] === 'next'
         ? playlist[(playlist.indexOf(current) + 1) % playlist.length] : current),
       onChange: () => this.changed(),
       onEnd: (error) => {
-        this.audibleMusic.delete(deck);
-        if (this.music === deck) this.music = null;
+        this.audible[channel].delete(deck);
+        if (this.current[channel] === deck) this.current[channel] = null;
         if (error) this.failed(deck.file);
         this.changed();
       },
     });
-    this.music = deck;
+    this.current[channel] = deck;
     this.changed();
     try {
-      await deck.start(this.musicFade());
+      await deck.start(this.trackFade());
     } catch {
-      const superseded = this.music !== deck;
+      const superseded = this.current[channel] !== deck;
       deck.dispose();
       if (superseded) return;
       // Der bisherige Titel laeuft weiter, wenn der neue nicht startet.
-      this.music = previous && this.audibleMusic.has(previous) ? previous : null;
+      this.current[channel] = previous && this.audible[channel].has(previous) ? previous : null;
       this.failed(file);
       this.changed();
       return;
     }
-    if (this.music !== deck) { deck.dispose(); return; }
+    if (this.current[channel] !== deck) { deck.dispose(); return; }
     // Erst jetzt den alten Titel abloesen: so entsteht beim Laden keine Stille.
-    this.fadeOutMusic(this.musicFade());
-    this.audibleMusic.add(deck);
+    this.fadeOut(channel, this.trackFade());
+    this.audible[channel].add(deck);
   }
 
-  fadeOutMusic(seconds) {
-    for (const deck of this.audibleMusic) deck.stop(seconds);
-    this.audibleMusic.clear();
+  fadeOut(channel, seconds) {
+    for (const deck of this.audible[channel]) deck.stop(seconds);
+    this.audible[channel].clear();
   }
 
-  stopMusic() {
-    this.fadeOutMusic(this.musicFade());
-    this.music = null;
+  stopTrack(channel) {
+    this.fadeOut(channel, this.trackFade());
+    this.current[channel] = null;
     this.changed();
   }
 
@@ -414,8 +417,10 @@ export class Engine extends EventTarget {
 
   /** Notbremse: alles sofort still, unabhaengig von der Ueberblend-Einstellung. */
   stopAll() {
-    this.fadeOutMusic(0.15);
-    this.music = null;
+    for (const channel of CHANNELS) {
+      this.fadeOut(channel, 0.15);
+      this.current[channel] = null;
+    }
     for (const deck of this.ambient.values()) deck.stop(0.15);
     this.ambient.clear();
     this.stopSounds();
@@ -424,7 +429,10 @@ export class Engine extends EventTarget {
   /** Was laeuft: [{ area, file, stop }], gleiche Sounds zusammengefasst. */
   running() {
     const list = [];
-    if (this.music) list.push({ area: 'atmosphere', file: this.music.file, stop: () => this.stopMusic() });
+    for (const channel of CHANNELS) {
+      const deck = this.current[channel];
+      if (deck) list.push({ area: channel, file: deck.file, stop: () => this.stopTrack(channel) });
+    }
     for (const [url, deck] of this.ambient) list.push({ area: 'ambient', file: deck.file, stop: () => this.stopAmbient(url) });
     for (const file of new Set([...this.shots].map((shot) => shot.file))) {
       list.push({ area: 'sounds', file, stop: () => this.stopSounds(file.url) });
